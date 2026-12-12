@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+[data-theme="light"] {
+  --bg-app: #e4e4e4;
+  --bg-chrome: #ededed;
+  --bg-panel: #f5f5f5;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --border-subtle: #d4d4d4;
+  --border-strong: #b4b4b4;
+  --text-primary: #1c1c1c;
+  --text-secondary: #525252;
+  --text-muted: #707070;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-subtle: rgba(37, 99, 235, 0.12);
+  --accent-text: #ffffff;
+  --playhead: #c27d12;
+  --status-ok: #1e8e3e;
+  --status-warn: #b4690e;
+  --status-err: #c62828;
+  --shadow-modal: 0 18px 42px rgba(0, 0, 0, 0.16);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg-app: #191919;
+  --bg-chrome: #212121;
+  --bg-panel: #262626;
+  --bg-elevated: #2f2f2f;
+  --bg-input: #1b1b1b;
+  --border-subtle: #373737;
+  --border-strong: #4a4a4a;
+  --text-primary: #e0e0e0;
+  --text-secondary: #a1a1a1;
+  --text-muted: #787878;
+  --accent: #3b78ff;
+  --accent-hover: #528bff;
+  --accent-subtle: rgba(59, 120, 255, 0.18);
+  --accent-text: #ffffff;
+  --playhead: #e5a93b;
+  --status-ok: #4caf50;
+  --status-warn: #e5a93b;
+  --status-err: #e05252;
+  --shadow-modal: 0 22px 48px rgba(0, 0, 0, 0.48);
+  color-scheme: dark;
+}
+
+[data-theme="neutral-gray"] {
+  --bg-app: #363636;
+  --bg-chrome: #404040;
+  --bg-panel: #474747;
+  --bg-elevated: #535353;
+  --bg-input: #323232;
+  --border-subtle: #5f5f5f;
+  --border-strong: #737373;
+  --text-primary: #f0f0f0;
+  --text-secondary: #c7c7c7;
+  --text-muted: #a3a3a3;
+  --accent: #4b86ff;
+  --accent-hover: #6699ff;
+  --accent-subtle: rgba(75, 134, 255, 0.22);
+  --accent-text: #ffffff;
+  --playhead: #f0b446;
+  --status-ok: #66c46a;
+  --status-warn: #f0b446;
+  --status-err: #f26b6b;
+  --shadow-modal: 0 20px 44px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: 'Segoe UI Variable', 'Segoe UI', 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-studio-mono {
+  font-family: 'Cascadia Mono', 'IBM Plex Mono', 'Consolas', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom neutral scrollbars suited for desktop studio panels */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="separator"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

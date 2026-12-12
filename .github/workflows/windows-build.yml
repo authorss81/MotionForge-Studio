@@ -1,0 +1,126 @@
+name: Windows Build and Verification
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build:
+    name: Build, Test, and Package MotionForge Studio (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies from lockfile
+        shell: pwsh
+        run: |
+          if (Test-Path "package-lock.json") {
+            npm ci
+          } else {
+            npm install
+          }
+
+      - name: Run TypeScript strict typecheck
+        shell: pwsh
+        run: npm run typecheck
+
+      - name: Run frontend lint
+        shell: pwsh
+        run: npm run lint
+
+      - name: Run frontend automated tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build-reports | Out-Null
+          npm test | Tee-Object -FilePath build-reports/frontend-tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Rust formatting check
+        working-directory: src-tauri
+        shell: pwsh
+        run: cargo fmt --all -- --check
+
+      - name: Run Rust clippy lint check
+        working-directory: src-tauri
+        shell: pwsh
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ../build-reports | Out-Null
+          cargo test --verbose | Tee-Object -FilePath ../build-reports/rust-tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build frontend production bundle
+        shell: pwsh
+        run: npm run build
+
+      - name: Build Tauri v2 Windows executable and installers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build-reports | Out-Null
+          npx --yes @tauri-apps/cli@2 build --bundles nsis,msi | Tee-Object -FilePath build-reports/tauri-windows-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows executable artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: motionforge-studio-windows-exe
+          path: src-tauri/target/release/motionforge-studio.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Windows installer artifacts (NSIS & MSI)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: motionforge-studio-windows-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload test reports and build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: motionforge-studio-build-reports
+          path: |
+            build-reports/**
+            verification-report.md
+            roadmap.md
+          if-no-files-found: warn
+          retention-days: 30

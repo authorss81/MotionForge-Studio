@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Frontend build outputs
+build/
+dist/
+coverage/
+
+# Rust / Tauri build outputs
+src-tauri/target/
+src-tauri/WixTools/
+*.msi
+*.exe
+*.nsis
+
+# Local tooling and verification artifacts
+.playwright-cli/
+.DS_Store
+Thumbs.db
+*.log
+
+# Environment files
+.env*
+!.env.example

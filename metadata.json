@@ -1,0 +1,6 @@
+{
+  "name": "MotionForge Studio",
+  "description": "Professional offline-first 2D animation and illustration desktop studio built with Tauri v2, React, TypeScript, and Rust.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

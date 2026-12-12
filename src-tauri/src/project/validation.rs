@@ -1,0 +1,263 @@
+use crate::error::AppError;
+use crate::project::schema::{
+    AssetReference, ProjectDocument, CURRENT_SCHEMA_VERSION, PROJECT_FORMAT_ID,
+};
+use std::collections::HashSet;
+
+pub const MIN_CANVAS_DIM: u32 = 16;
+pub const MAX_CANVAS_DIM: u32 = 8192;
+pub const MIN_FPS: f64 = 1.0;
+pub const MAX_FPS: f64 = 240.0;
+pub const MIN_TOTAL_FRAMES: u32 = 1;
+pub const MAX_TOTAL_FRAMES: u32 = 100_000;
+pub const MAX_SCENES: usize = 500;
+pub const MAX_LAYERS_PER_SCENE: usize = 500;
+pub const MAX_NAME_LEN: usize = 160;
+pub const MAX_DESCRIPTION_LEN: usize = 2000;
+
+pub fn is_valid_hex_color(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' {
+        return false;
+    }
+    bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub fn validate_relative_asset_path(path: &str) -> Result<(), AppError> {
+    if path.is_empty() || path.len() > 512 {
+        return Err(AppError::invalid_path(
+            "Asset relative path must be between 1 and 512 characters.",
+        ));
+    }
+    if path.contains('\0') || path.chars().any(|c| c.is_control()) {
+        return Err(AppError::invalid_path(
+            "Asset path contains invalid control characters.",
+        ));
+    }
+    if path.starts_with('/') || path.starts_with('\\') {
+        return Err(AppError::invalid_path(
+            "Asset path must be relative to the project directory.",
+        ));
+    }
+    // Reject Windows drive prefixes such as C:\ or C:/
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(AppError::invalid_path(
+            "Asset path must not include a drive prefix.",
+        ));
+    }
+    for segment in path.split(['/', '\\']) {
+        if segment == ".." || segment.is_empty() {
+            return Err(AppError::invalid_path(
+                "Asset path must not contain traversal segments or empty path components.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_asset_list(
+    assets: &[AssetReference],
+    seen: &mut HashSet<String>,
+) -> Result<(), AppError> {
+    for asset in assets {
+        if !is_safe_id(&asset.id) {
+            return Err(AppError::validation(format!(
+                "Asset has invalid identifier: {}",
+                asset.id
+            )));
+        }
+        if !seen.insert(asset.id.clone()) {
+            return Err(AppError::validation(format!(
+                "Duplicate asset identifier detected: {}",
+                asset.id
+            )));
+        }
+        validate_relative_asset_path(&asset.relative_path)?;
+    }
+    Ok(())
+}
+
+pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
+    if doc.format != PROJECT_FORMAT_ID {
+        return Err(AppError::malformed(format!(
+            "Unrecognized project format identifier '{}'. Expected '{}'.",
+            doc.format, PROJECT_FORMAT_ID
+        )));
+    }
+
+    if doc.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(AppError::UnsupportedVersion(doc.schema_version));
+    }
+
+    if !is_safe_id(&doc.id) {
+        return Err(AppError::validation("Project ID is empty or malformed."));
+    }
+
+    let trimmed_name = doc.metadata.name.trim();
+    if trimmed_name.is_empty() || trimmed_name.len() > MAX_NAME_LEN {
+        return Err(AppError::validation(format!(
+            "Project name must be between 1 and {MAX_NAME_LEN} characters."
+        )));
+    }
+
+    if doc.metadata.description.len() > MAX_DESCRIPTION_LEN {
+        return Err(AppError::validation(format!(
+            "Project description cannot exceed {MAX_DESCRIPTION_LEN} characters."
+        )));
+    }
+
+    if !(MIN_CANVAS_DIM..=MAX_CANVAS_DIM).contains(&doc.settings.width)
+        || !(MIN_CANVAS_DIM..=MAX_CANVAS_DIM).contains(&doc.settings.height)
+    {
+        return Err(AppError::validation(format!(
+            "Canvas dimensions must be between {MIN_CANVAS_DIM} and {MAX_CANVAS_DIM} pixels."
+        )));
+    }
+
+    if !doc.settings.fps.is_finite()
+        || doc.settings.fps < MIN_FPS
+        || doc.settings.fps > MAX_FPS
+    {
+        return Err(AppError::validation(format!(
+            "Frame rate must be between {MIN_FPS} and {MAX_FPS} FPS."
+        )));
+    }
+
+    if !(MIN_TOTAL_FRAMES..=MAX_TOTAL_FRAMES).contains(&doc.settings.total_frames) {
+        return Err(AppError::validation(format!(
+            "Total frame count must be between {MIN_TOTAL_FRAMES} and {MAX_TOTAL_FRAMES}."
+        )));
+    }
+
+    if !is_valid_hex_color(&doc.settings.background_color) {
+        return Err(AppError::validation(
+            "Background color must be a valid #RRGGBB hexadecimal string.",
+        ));
+    }
+
+    if doc.scenes.is_empty() || doc.scenes.len() > MAX_SCENES {
+        return Err(AppError::validation(format!(
+            "Project must contain between 1 and {MAX_SCENES} scenes."
+        )));
+    }
+
+    let mut scene_ids = HashSet::new();
+    let mut active_scene_found = false;
+
+    for scene in &doc.scenes {
+        if !is_safe_id(&scene.id) {
+            return Err(AppError::validation("Scene ID is empty or malformed."));
+        }
+        if !scene_ids.insert(scene.id.clone()) {
+            return Err(AppError::validation(format!(
+                "Duplicate scene ID '{}'.",
+                scene.id
+            )));
+        }
+        if scene.id == doc.active_scene_id {
+            active_scene_found = true;
+        }
+        if scene.layers.len() > MAX_LAYERS_PER_SCENE {
+            return Err(AppError::validation(format!(
+                "Scene '{}' exceeds maximum layer limit ({MAX_LAYERS_PER_SCENE}).",
+                scene.name
+            )));
+        }
+
+        let mut layer_ids = HashSet::new();
+        for layer in &scene.layers {
+            if !is_safe_id(&layer.id) {
+                return Err(AppError::validation("Layer ID is empty or malformed."));
+            }
+            if !layer_ids.insert(layer.id.clone()) {
+                return Err(AppError::validation(format!(
+                    "Duplicate layer ID '{}' in scene '{}'.",
+                    layer.id, scene.name
+                )));
+            }
+            if !layer.opacity.is_finite() || !(0.0..=1.0).contains(&layer.opacity) {
+                return Err(AppError::validation(format!(
+                    "Layer '{}' opacity must be between 0.0 and 1.0.",
+                    layer.name
+                )));
+            }
+        }
+    }
+
+    if !active_scene_found {
+        return Err(AppError::validation(
+            "Active scene reference does not match any scene in the project.",
+        ));
+    }
+
+    let mut asset_ids = HashSet::new();
+    validate_asset_list(&doc.assets.raster_assets, &mut asset_ids)?;
+    validate_asset_list(&doc.assets.vector_assets, &mut asset_ids)?;
+    validate_asset_list(&doc.assets.audio_assets, &mut asset_ids)?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::schema::CreateProjectInput;
+
+    fn sample_doc() -> ProjectDocument {
+        ProjectDocument::new(CreateProjectInput {
+            name: "Studio Test".to_string(),
+            author: Some("QA".to_string()),
+            description: Some("Test document".to_string()),
+            width: 1280,
+            height: 720,
+            fps: 24.0,
+            total_frames: 24,
+            background_color: "#FFFFFF".to_string(),
+            background_transparent: false,
+        })
+    }
+
+    #[test]
+    fn accepts_valid_project() {
+        let doc = sample_doc();
+        assert!(validate_project(&doc).is_ok());
+    }
+
+    #[test]
+    fn rejects_unsupported_schema_version() {
+        let mut doc = sample_doc();
+        doc.schema_version = 99;
+        let err = validate_project(&doc).expect_err("should fail");
+        assert_eq!(err.code(), "UNSUPPORTED_SCHEMA_VERSION");
+    }
+
+    #[test]
+    fn rejects_out_of_bounds_dimensions_and_fps() {
+        let mut doc = sample_doc();
+        doc.settings.width = 4;
+        assert!(validate_project(&doc).is_err());
+
+        let mut doc2 = sample_doc();
+        doc2.settings.fps = 0.0;
+        assert!(validate_project(&doc2).is_err());
+    }
+
+    #[test]
+    fn rejects_path_traversal_in_asset_references() {
+        assert!(validate_relative_asset_path("assets/frame_001.png").is_ok());
+        assert!(validate_relative_asset_path("../secret.txt").is_err());
+        assert!(validate_relative_asset_path("assets/../../secret.txt").is_err());
+        assert!(validate_relative_asset_path("/etc/passwd").is_err());
+        assert!(validate_relative_asset_path("C:\\Windows\\win.ini").is_err());
+        assert!(validate_relative_asset_path("assets/bad\0name.png").is_err());
+    }
+}

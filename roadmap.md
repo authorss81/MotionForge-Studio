@@ -1,0 +1,350 @@
+# MotionForge Studio — 37-Phase Development Roadmap
+
+**Product:** MotionForge Studio — Professional 2D Animation Software for Windows  
+**Fixed Stack:** Tauri v2 · React 19 · TypeScript (Strict) · Vite · Rust · HTML Canvas 2D · SVG · CSS  
+**Status Legend:** `Not started` | `In progress` | `Implemented` | `Verified` | `Blocked`
+
+---
+
+## Batch Execution Schedule
+
+| Batch | Phases | Status |
+|---|---|---|
+| Initial (Batch 1) | Phases 1–3 | Implemented (AI Studio verified; Windows CI pending push) |
+| Batch 2 | Phases 4–5 | Not started |
+| Batch 3 | Phases 6–7 | Not started |
+| Batch 4 | Phases 8–9 | Not started |
+| Batch 5 | Phases 10–11 | Not started |
+| Batch 6 | Phases 12–13 | Not started |
+| Batch 7 | Phases 14–15 | Not started |
+| Batch 8 | Phases 16–17 | Not started |
+| Batch 9 | Phases 18–19 | Not started |
+| Batch 10 | Phases 20–21 | Not started |
+| Batch 11 | Phases 22–23 | Not started |
+| Batch 12 | Phases 24–25 | Not started |
+| Batch 13 | Phases 26–27 | Not started |
+| Batch 14 | Phases 28–29 | Not started |
+| Batch 15 | Phases 30–31 | Not started |
+| Batch 16 | Phases 32–33 | Not started |
+| Batch 17 | Phases 34–35 | Not started |
+| Final (Batch 18) | Phases 36–37 | Not started |
+
+---
+
+## PHASE 1 — Architecture, Project Foundation and Development Environment
+- **Status:** Implemented (Frontend build, strict TypeScript, and unit tests verified in AI Studio; Rust/Tauri checks pending GitHub Actions Windows runner)
+- **Dependencies:** None
+- **Purpose:** Establish the genuine Tauri v2, React, TypeScript, Vite, and Rust foundation with strict typechecking, linting, testing, IPC bridge, and lockfile hygiene.
+- **Tasks:**
+  - Inspect workspace and preserve useful existing files.
+  - Establish Tauri v2 configuration (`src-tauri/tauri.conf.json`, `capabilities/default.json`, `Cargo.toml`, `build.rs`).
+  - Configure strict TypeScript (`tsconfig.json`), Vite (`vite.config.ts`), and clean `package.json` scripts.
+  - Establish Rust backend modules (`main.rs`, `lib.rs`, `error.rs`, `preferences.rs`, `project/*`).
+  - Configure application identity, version, scripts, and error reporting.
+  - Establish typed frontend/backend IPC layer (`src/services/storageBridge.ts`).
+  - Establish automated frontend and Rust unit test suites.
+- **Deliverables:** Coherent multi-target workspace, frontend source, Rust backend source, working scripts, automated tests.
+- **Acceptance Criteria:** Dependencies install; frontend build succeeds; strict TypeScript checks pass; Rust checks configured and ready for GitHub Actions Windows CI; zero placeholder implementations.
+
+## PHASE 2 — Desktop Shell, Interface System and Workspace Layout
+- **Status:** Verified (Frontend desktop shell, 4-theme system, panel resizing/toggles, preferences persistence, and shortcuts verified in AI Studio; native Windows window testing pending user run)
+- **Dependencies:** Phase 1
+- **Purpose:** Build the professional desktop interface shell with menus, toolbar, resizable collapsible panels, timeline framework, stage workspace, status bar, multi-theme system, preferences, and keyboard shortcuts.
+- **Tasks:**
+  - Main application desktop shell layout adapting to window resizing.
+  - Interactive application menu bar (File, Edit, View, Help) and main toolbar.
+  - Resizable and collapsible left workspace panel, right inspector panel, and bottom timeline panel framework.
+  - Central Canvas 2D workspace stage displaying real project dimensions, boundary, guides, rulers, and background.
+  - Status bar showing real document state, dimensions, FPS, save status, autosave state, and active theme.
+  - Reusable UI components (buttons, menus, dialogs, confirmation dialogs, resize handles).
+  - Multi-theme system: System (default), Studio Dark, Paper Light, and Neutral Mid-Gray with zero-color-cast ergonomic grays and calibrated accent.
+  - Preferences dialog, keyboard shortcut infrastructure, and persisted window/panel layout state.
+- **Deliverables:** Complete desktop UI shell, theme engine, shortcut registry, persisted layout preferences.
+- **Acceptance Criteria:** Tauri desktop shell configured; layout resizes smoothly; panels resize/toggle reliably; preferences persist; no fake/unimplemented controls shown as active.
+
+## PHASE 3 — Project Documents, Native Project Format and Persistence
+- **Status:** Implemented (Frontend schema, validation, save/reopen, undo/redo, and crash recovery verified in AI Studio; Rust `cargo test` pending GitHub Actions Windows runner)
+- **Dependencies:** Phase 1, Phase 2
+- **Purpose:** Build the versioned native `.mfproj` project document schema, validation, creation, opening, saving, Save As, autosave, and crash recovery foundation.
+- **Tasks:**
+  - Define versioned `.mfproj` v1 document schema (metadata, canvas settings, timeline settings, scenes, layers, frames, cels, asset manifest, animation tracks).
+  - Implement strict project validation (schema version, dimension/FPS bounds, safe IDs, path-traversal prevention on asset refs, file size limits).
+  - Implement Project Create, Open, Save, Save As, and Close workflows with unsaved-changes confirmation.
+  - Implement safe atomic saving in Rust (write temp file, fsync, atomic rename, backup preservation) and browser local adapter for preview environments.
+  - Implement periodic autosave and startup crash recovery inspection, restore, and discard flows.
+  - Implement document-level Undo/Redo for project metadata and settings edits.
+  - Handle malformed, truncated, or unsupported-version `.mfproj` files safely without corrupting active work.
+- **Deliverables:** Native `.mfproj` schema and validator (TS + Rust), atomic persistence engine, autosave/recovery manager, automated persistence & recovery tests.
+- **Acceptance Criteria:** Projects can be created, saved, and reopened cleanly; invalid files fail safely with clear messages; format supports future phases; automated tests verify save, validation, and recovery.
+
+## PHASE 4 — Project Manager and Project Library
+- **Status:** Not started
+- **Dependencies:** Phase 3
+- **Purpose:** Manage recent projects, creation presets, renaming, project locations, thumbnails, and missing-file detection.
+- **Tasks:** Recent projects registry, create-project launcher screen, open-project browser, project info inspector, real thumbnails, rename/remove from recents, missing-file detection, pre-open validation.
+- **Deliverables:** Project manager view and recent-projects backend index.
+- **Acceptance Criteria:** All project library actions operate on real files; missing files handled gracefully; no fabricated sample projects presented as user files.
+
+## PHASE 5 — Canvas Engine and Viewport Controls
+- **Status:** Not started
+- **Dependencies:** Phase 2, Phase 3
+- **Purpose:** Deliver accurate 2D viewport navigation (zoom, pan, fit, 100% actual size, centering, high-DPI rendering, and screen-to-canvas coordinate transforms).
+- **Tasks:** Viewport state machine, zoom/pan controls, fit-to-view, 1:1 view, centering, pointer coordinate conversion, canvas background modes, boundary frame, DPR scaling, resource cleanup.
+- **Deliverables:** Canvas viewport engine and coordinate transform math with unit tests.
+- **Acceptance Criteria:** Smooth zoom/pan navigation; exact pointer coordinate mapping across zoom/pan levels; resizing never corrupts document state.
+
+## PHASE 6 — Core Brush and Drawing Tools
+- **Status:** Not started
+- **Dependencies:** Phase 5
+- **Purpose:** Implement responsive Canvas 2D raster drawing with pencil, basic brush, eraser, pressure input, smoothing, and stroke undo/redo.
+- **Tasks:** Pencil, brush, eraser engines; size, opacity, color controls; PointerEvent pressure support; stroke interpolation/smoothing; tool selection & active indicator; stroke cancellation; undo/redo integration.
+- **Deliverables:** Core raster drawing engine and tool property controls.
+- **Acceptance Criteria:** Real strokes render accurately; controls change output; drawing stays responsive; undo/redo cleanly restores canvas pixels.
+
+## PHASE 7 — Raster Layers and Layer Management
+- **Status:** Not started
+- **Dependencies:** Phase 6
+- **Purpose:** Multi-layer raster compositing with add, delete, rename, reorder, visibility, lock, opacity, thumbnails, persistence, and undo/redo.
+- **Tasks:** Layer stack model, add/delete/rename/select/reorder, visibility & lock enforcement, layer opacity, live thumbnails, layer persistence in `.mfproj`, undo/redo.
+- **Deliverables:** Layer manager panel and multi-layer Canvas 2D compositor.
+- **Acceptance Criteria:** Layers composite in exact Z-order; locked/hidden layers prevent edits; layer stacks persist across reload.
+
+## PHASE 8 — Frame-by-Frame Animation Engine
+- **Status:** Not started
+- **Dependencies:** Phase 7
+- **Purpose:** Frame and cel data model allowing independent drawings per frame and cel timing.
+- **Tasks:** Frame/cel model, create/delete/duplicate/select frames, blank frames, per-frame raster storage, cel hold/exposure timing, frame navigation, persistence, undo/redo.
+- **Deliverables:** Frame/cel engine and per-frame raster storage.
+- **Acceptance Criteria:** Distinct frames maintain independent artwork; editing one frame never clobbers unrelated frames; frames persist cleanly.
+
+## PHASE 9 — Professional Timeline Interface
+- **Status:** Not started
+- **Dependencies:** Phase 8
+- **Purpose:** Full interactive animation timeline synchronized with layers, frames, and cels.
+- **Tasks:** Frame numbering ruler, layer tracks, cel cells, playhead scrub, horizontal/vertical scrolling, zoom, single/range frame selection, insert/delete/duplicate frames, context menus, timeline shortcuts.
+- **Deliverables:** Interactive timeline panel bound directly to the document model.
+- **Acceptance Criteria:** Timeline mirrors and mutates real document animation data; selection stays synced with canvas.
+
+## PHASE 10 — Onion Skinning and Playback
+- **Status:** Not started
+- **Dependencies:** Phase 9
+- **Purpose:** Real neighbouring-frame onion skinning and accurate FPS playback engine.
+- **Tasks:** Previous/next onion skin tints, opacity falloff, configurable frame range, toggle controls, play/pause/stop/loop, accurate FPS scheduler, frame stepping.
+- **Deliverables:** Onion skin compositor and non-blocking playback controller.
+- **Acceptance Criteria:** Onion skin renders actual adjacent frames; playback obeys project FPS without freezing UI.
+
+## PHASE 11 — Selection and Transform Tools
+- **Status:** Not started
+- **Dependencies:** Phase 6, Phase 7
+- **Purpose:** Pixel selection and geometric transformation (move, scale, rotate, flip) with handles and undo support.
+- **Tasks:** Rectangular and freehand lasso selection, marching ants boundary, move/scale/rotate/flip transforms, transform handles, commit/cancel, undo/redo.
+- **Deliverables:** Selection buffer and interactive transform gizmo.
+- **Acceptance Criteria:** Transforms alter real pixel buffers cleanly and reverse cleanly on undo.
+
+## PHASE 12 — Colour System and Palettes
+- **Status:** Not started
+- **Dependencies:** Phase 6
+- **Purpose:** Complete artist color management with HSV/RGB/Hex picker, swatches, persisted palettes, recent colors, and canvas eyedropper.
+- **Tasks:** FG/BG color slots, Hex/RGB/HSV inputs, custom palette CRUD, palette persistence, recent color history, pixel-accurate eyedropper, alpha handling.
+- **Deliverables:** Color studio panel and palette persistence.
+- **Acceptance Criteria:** Colors synchronize across tools; palettes persist; eyedropper samples actual rendered canvas pixels.
+
+## PHASE 13 — Advanced Brush Engine
+- **Status:** Not started
+- **Dependencies:** Phase 6, Phase 12
+- **Purpose:** Customizable brush presets with hardness, spacing, smoothing, and pressure/velocity dynamics.
+- **Tasks:** Hardness/feathering, dab spacing, stabilizer smoothing, size/opacity dynamics, pressure curves, preset manager, live stroke preview, preset persistence.
+- **Deliverables:** Parametric brush engine and preset library.
+- **Acceptance Criteria:** Parameters visibly govern brush output; presets persist; non-stylus mice work gracefully.
+
+## PHASE 14 — Fill and Geometric Shape Tools
+- **Status:** Not started
+- **Dependencies:** Phase 7, Phase 12
+- **Purpose:** Contiguous flood fill and raster geometric primitives (rectangle, ellipse, line, polygon).
+- **Tasks:** Scanline flood fill with tolerance & boundary safety, rectangle/ellipse/line/polygon tools, fill & stroke styling, interactive preview before commit.
+- **Deliverables:** Safe flood-fill algorithm and geometric shape tools.
+- **Acceptance Criteria:** Shapes and fills render accurately without locking the UI on large canvases.
+
+## PHASE 15 — Keyframe Animation System
+- **Status:** Not started
+- **Dependencies:** Phase 9
+- **Purpose:** Property keyframe animation for position, scale, rotation, and opacity tracks.
+- **Tasks:** Keyframe model, transform & opacity tracks, keyframe add/select/move/delete/duplicate, timeline diamond markers, persistence.
+- **Deliverables:** Keyframe store and timeline property tracks.
+- **Acceptance Criteria:** Keyframes evaluate real transform/opacity values during scrubbing and playback and persist in `.mfproj`.
+
+## PHASE 16 — Interpolation and Easing Curves
+- **Status:** Not started
+- **Dependencies:** Phase 15
+- **Purpose:** Smooth interpolation modes and interactive cubic-bezier easing curve editor.
+- **Tasks:** Linear, hold, ease-in, ease-out, ease-in-out, custom cubic-bezier editor, easing presets, live preview, validation.
+- **Deliverables:** Interpolation math engine and curve editor panel.
+- **Acceptance Criteria:** Deterministic mathematical interpolation drives playback; custom curves persist.
+
+## PHASE 17 — Vector Drawing Engine
+- **Status:** Not started
+- **Dependencies:** Phase 5, Phase 7
+- **Purpose:** Dedicated SVG-based vector layers with editable paths, nodes, strokes, and fills.
+- **Tasks:** SVG vector layer type, pen/path creation, anchor/handle node foundation, stroke/fill styling, vector selection & transforms, `.mfproj` persistence.
+- **Deliverables:** SVG vector layer engine integrated over Canvas 2D stage.
+- **Acceptance Criteria:** Vector objects remain resolution-independent and editable after reopening.
+
+## PHASE 18 — Vector Editing and SVG Asset Support
+- **Status:** Not started
+- **Dependencies:** Phase 17
+- **Purpose:** Full vector node editing, grouping, ordering, and safe SVG import/export.
+- **Tasks:** Node selection/movement, Bezier path editing, grouping, Z-ordering, strict sanitized SVG import, standards-compliant SVG export.
+- **Deliverables:** Vector editor toolset and sanitized SVG serializer/parser.
+- **Acceptance Criteria:** Valid SVGs import cleanly; exported SVGs open in external tools; unsafe SVG scripts/entities are stripped/rejected.
+
+## PHASE 19 — Scene and Composition Management
+- **Status:** Not started
+- **Dependencies:** Phase 9, Phase 15
+- **Purpose:** Multi-scene project organization with independent durations, layer stacks, and transitions foundation.
+- **Tasks:** Scene CRUD, duplicate/reorder scenes, per-scene settings & duration, scene switcher, transitions metadata, scene persistence.
+- **Deliverables:** Scene manager panel and multi-scene document routing.
+- **Acceptance Criteria:** Switching scenes preserves independent timelines and layers accurately.
+
+## PHASE 20 — Camera and Motion Controls
+- **Status:** Not started
+- **Dependencies:** Phase 16, Phase 19
+- **Purpose:** Animatable 2D camera framing (position, zoom, rotation) synchronized with preview and export.
+- **Tasks:** Camera object, pan/zoom/rotation keyframes, camera framing overlay, camera preview mode, reset camera, animation evaluation.
+- **Deliverables:** 2D camera controller and viewport framing renderer.
+- **Acceptance Criteria:** Camera transforms drive actual composition rendering and match export framing.
+
+## PHASE 21 — Masks and Clipping
+- **Status:** Not started
+- **Dependencies:** Phase 7, Phase 17
+- **Purpose:** Non-destructive layer masks and clipping relationships with undo/redo and persistence.
+- **Tasks:** Layer masks, mask editing mode, visibility toggle, clipping groups, mask transforms, accurate Canvas/SVG compositing, persistence, undo/redo.
+- **Deliverables:** Masking compositor and layer mask controls.
+- **Acceptance Criteria:** Masks cleanly clip rendered pixels/vectors, undo reliably, and persist.
+
+## PHASE 22 — Blend Modes and Compositing
+- **Status:** Not started
+- **Dependencies:** Phase 7, Phase 21
+- **Purpose:** Standard blend modes and hierarchical group compositing consistent between preview and export.
+- **Tasks:** Multiply, Screen, Overlay, Darken, Lighten, Color Dodge/Burn, Difference, etc.; group isolation compositing; alpha accuracy; render pipeline tests.
+- **Deliverables:** Unified compositor supporting layer and group blend modes.
+- **Acceptance Criteria:** Blend modes alter real composited frames consistently across viewport and export.
+
+## PHASE 23 — Character Components and Reusable Assets
+- **Status:** Not started
+- **Dependencies:** Phase 18, Phase 19
+- **Purpose:** Modular character part assembly and reusable nested component library.
+- **Tasks:** Character hierarchy structure, reusable component definitions & instances, pivot points, component transforms, asset library integration, persistence.
+- **Deliverables:** Character component manager and instancing engine.
+- **Acceptance Criteria:** Reusable components retain editable properties and survive reload.
+
+## PHASE 24 — Character Rigging and Bone System
+- **Status:** Not started
+- **Dependencies:** Phase 23
+- **Purpose:** Hierarchical 2D skeletal bone system with parent-child kinematics and character binding.
+- **Tasks:** Bone data model, parent-child hierarchy, bone creation/editing/selection, bone overlay visualization, binding parts to bones, rig persistence.
+- **Deliverables:** 2D bone rigging engine and skeleton overlay.
+- **Acceptance Criteria:** Moving parent bones propagates transforms cleanly to bound children; rigs persist.
+
+## PHASE 25 — Inverse Kinematics and Deformation
+- **Status:** Not started
+- **Dependencies:** Phase 24
+- **Purpose:** 2D IK solver with joint constraints and mesh/cage deformation foundation.
+- **Tasks:** 2-bone/FABRIK IK solver, angular joint constraints, IK target handles, deformation cage/mesh representation, keyframe integration, live preview.
+- **Deliverables:** IK solver module and deformation renderer.
+- **Acceptance Criteria:** IK targets pose limbs within joint limits predictably and persist in project files.
+
+## PHASE 26 — Advanced Animation Editing and Motion Paths
+- **Status:** Not started
+- **Dependencies:** Phase 16, Phase 25
+- **Purpose:** Editable motion paths, animation curve editing, clipboard copy/paste, and reusable animation presets.
+- **Tasks:** Spatial motion paths, path handle editing, path-following transforms, graph editor refinements, range selection, copy/paste keyframes, animation presets.
+- **Deliverables:** Spatial motion path editor and animation clipboard/presets.
+- **Acceptance Criteria:** Objects follow edited motion paths accurately; all edits support undo/redo.
+
+## PHASE 27 — Audio Import and Timeline Integration
+- **Status:** Not started
+- **Dependencies:** Phase 9, Phase 19
+- **Purpose:** Validated local audio file import and audio track placement on the timeline.
+- **Tasks:** Audio import (WAV/MP3/OGG validation), audio track model, clip placement & trimming foundation, timeline audio strip, playback mute/solo, persistence.
+- **Deliverables:** Audio track engine and validated Rust/Web audio importer.
+- **Acceptance Criteria:** Valid audio imports cleanly; unsupported/corrupt files return clear errors; tracks persist.
+
+## PHASE 28 — Audio Synchronization and Sound Workflow
+- **Status:** Not started
+- **Dependencies:** Phase 27, Phase 10
+- **Purpose:** Real waveform visualization and frame-accurate audio/animation synchronization.
+- **Tasks:** PCM waveform extraction & rendering, playback clock sync, audio scrubbing, multi-clip mixing, volume/gain controls, export audio mixdown foundation.
+- **Deliverables:** Waveform renderer and synchronized audio playback engine.
+- **Acceptance Criteria:** Waveforms match real audio data; seeking and playback stay frame-synchronized.
+
+## PHASE 29 — Asset Library and Resource Management
+- **Status:** Not started
+- **Dependencies:** Phase 3, Phase 23, Phase 27
+- **Purpose:** Unified project asset browser with previews, reference tracking, replacement, deduplication, and missing-asset recovery.
+- **Tasks:** Asset browser UI, folders/organization, renaming, thumbnails, reference graph, relink/replace, hash deduplication, missing-asset warnings, unused asset cleanup.
+- **Deliverables:** Asset library panel and Rust resource integrity manager.
+- **Acceptance Criteria:** Assets organize and relink safely without corrupting project references.
+
+## PHASE 30 — Import and Interchange Formats
+- **Status:** Not started
+- **Dependencies:** Phase 18, Phase 29
+- **Purpose:** Safe import of raster images (PNG/JPEG/WebP), SVGs, and layered interchange assets.
+- **Tasks:** Raster image decoder & bounds/format validation, SVG import pipeline, direct layer/stage placement, error handling for invalid/oversized files.
+- **Deliverables:** Unified validated import pipeline.
+- **Acceptance Criteria:** Supported formats import accurately into the document; malformed inputs fail safely.
+
+## PHASE 31 — Sprite Sheets and Image-Sequence Export
+- **Status:** Not started
+- **Dependencies:** Phase 22, Phase 30
+- **Purpose:** Production export of PNG frame sequences and configurable sprite sheets with progress and cancellation.
+- **Tasks:** PNG sequence writer, sprite-sheet packing layout (grid/strip), frame range, padding, transparency, destination selection, progress events, cancellation.
+- **Deliverables:** Rust/Canvas frame renderer and sprite-sheet exporter.
+- **Acceptance Criteria:** Exported sequences and sprite sheets match frame order, resolution, and transparency accurately.
+
+## PHASE 32 — GIF, APNG and Video Export
+- **Status:** Not started
+- **Dependencies:** Phase 28, Phase 31
+- **Purpose:** Validated GIF, APNG, and video encoding with licensed encoders, resolution/FPS configuration, and audio muxing.
+- **Tasks:** GIF encoder, APNG encoder, license-verified video encoding pipeline, FPS/resolution controls, transparency support, audio muxing, progress/cancellation, error isolation.
+- **Deliverables:** Multi-format animation export dialog and Rust encoder pipeline.
+- **Acceptance Criteria:** Every advertised format produces verified, playable output files with accurate timing; failures never damage project files.
+
+## PHASE 33 — Background Processing and Performance Optimization
+- **Status:** Not started
+- **Dependencies:** Phase 32
+- **Purpose:** Non-blocking background workers, render optimization, memory discipline, and profiled large-project responsiveness.
+- **Tasks:** Rust async worker tasks for export/IO, dirty-region canvas redraws, React memoization audit, zero-copy buffer reduction, lazy asset caching, cancellation, real measured benchmarks.
+- **Deliverables:** Optimized rendering/export pipelines and documented real benchmark measurements.
+- **Acceptance Criteria:** Heavy operations do not block UI; resources release cleanly; all performance claims cite real measurements.
+
+## PHASE 34 — Autosave, Crash Recovery and Project Reliability
+- **Status:** Not started
+- **Dependencies:** Phase 3, Phase 33
+- **Purpose:** Hardened incremental autosave, rotating backups, corrupted-asset recovery, and safe shutdown.
+- **Tasks:** Incremental autosave engine, backup rotation, interrupted-save recovery, schema/asset integrity scanner, graceful close guard, recovery UI, stress tests.
+- **Deliverables:** Hardened recovery subsystem and fault-injection test suite.
+- **Acceptance Criteria:** Simulated save failures never destroy prior valid saves; recovery restores valid work reliably.
+
+## PHASE 35 — Professional Interface Refinement and Accessibility
+- **Status:** Not started
+- **Dependencies:** Phase 34
+- **Purpose:** End-to-end UX polish, keyboard operability, accessible labeling, focus management, and theme contrast refinement.
+- **Tasks:** Menu/toolbar/panel consistency audit, full keyboard navigation, ARIA/accessible names, focus trapping, theme WCAG AA contrast audit, preference polish.
+- **Deliverables:** Accessibility-verified desktop interface across all themes.
+- **Acceptance Criteria:** Core workflows operate smoothly via keyboard; all controls communicate clear states; zero misleading or unfinished controls remain.
+
+## PHASE 36 — Comprehensive Regression Testing and Final Security Hardening
+- **Status:** Not started
+- **Dependencies:** Phase 35
+- **Purpose:** Full frontend & Rust regression suite, security hardening audit, resource-limit testing, and dead-code cleanup.
+- **Tasks:** Full frontend & Rust regression tests, persistence/drawing/timeline/animation/export/recovery tests, resource exhaustion tests, dependency/CVE audit, Tauri capabilities audit, filesystem security audit, dead-code removal.
+- **Deliverables:** Passing regression suite and documented security hardening report.
+- **Acceptance Criteria:** All available checks pass with real evidence; critical defects and security issues resolved or explicitly documented.
+
+## PHASE 37 — Windows Release, Installer and Delivery
+- **Status:** Not started
+- **Dependencies:** Phase 36
+- **Purpose:** Final Windows packaging, icons, NSIS/MSI installer configuration, GitHub Actions release build, and complete delivery documentation.
+- **Tasks:** Final Windows metadata & icons, NSIS/MSI installer config, GitHub Actions release workflow, artifact generation & upload, final README, roadmap, verification report, and release notes.
+- **Deliverables:** Windows executable + installer artifacts via GitHub Actions and complete release documentation.
+- **Acceptance Criteria:** GitHub Actions Windows build completes cleanly; executable, installer, and reports uploaded as artifacts; manual Windows verification status reported separately.
