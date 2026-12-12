@@ -161,10 +161,15 @@ mod tests {
     #[test]
     fn saves_and_reloads_sanitized_preferences() {
         let dir = tempdir().expect("tempdir");
-        let mut prefs = AppPreferences::default();
-        prefs.theme = ThemePreference::NeutralGray;
-        prefs.autosave_interval_seconds = 5; // Below min -> clamps to 15
-        prefs.layout.left_panel_width = 9999; // Above max -> clamps to 420
+        let prefs = AppPreferences {
+            theme: ThemePreference::NeutralGray,
+            autosave_interval_seconds: 5, // Below min -> clamps to 15
+            layout: WorkspaceLayoutPreferences {
+                left_panel_width: 9999, // Above max -> clamps to 420
+                ..WorkspaceLayoutPreferences::default()
+            },
+            ..AppPreferences::default()
+        };
 
         let saved = save_preferences_to_dir(dir.path(), prefs).expect("save prefs");
         assert_eq!(saved.autosave_interval_seconds, 15);

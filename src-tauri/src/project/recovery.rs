@@ -1,8 +1,8 @@
+use chrono::Utc;
 use crate::error::AppError;
 use crate::project::schema::ProjectDocument;
-use crate::project::storage::{atomic_write_bytes, OpenProjectResponse, MAX_PROJECT_FILE_BYTES};
+use crate::project::storage::{MAX_PROJECT_FILE_BYTES, OpenProjectResponse, atomic_write_bytes};
 use crate::project::validation::{is_safe_id, validate_project};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,9 +33,7 @@ fn recovery_dir(app_data_root: &Path) -> PathBuf {
 
 fn recovery_file_path(app_data_root: &Path, project_id: &str) -> Result<PathBuf, AppError> {
     if !is_safe_id(project_id) {
-        return Err(AppError::invalid_path(
-            "Recovery project ID contains unsupported characters.",
-        ));
+        return Err(AppError::invalid_path("Recovery project ID contains unsupported characters."));
     }
     Ok(recovery_dir(app_data_root).join(format!("{project_id}.{RECOVERY_EXT}")))
 }
@@ -97,7 +95,7 @@ pub fn list_recovery_snapshots(app_data_root: &Path) -> Result<Vec<RecoveryEntry
         let path = dir_entry.path();
         let is_recovery = path
             .extension()
-            .and_then(|ext| ext.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .is_some_and(|ext| ext.eq_ignore_ascii_case(RECOVERY_EXT));
         if !is_recovery || !path.is_file() {
             continue;
@@ -158,12 +156,11 @@ pub fn discard_recovery_snapshot(app_data_root: &Path, project_id: &str) -> Resu
     if path.exists() {
         fs::remove_file(&path)?;
     }
-    let backup = path.with_file_name(format!(
-        "{}.bak",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("recovery")
-    ));
+    let file_name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("recovery");
+    let backup = path.with_file_name(format!("{file_name}.bak"));
     if backup.exists() {
         let _ = fs::remove_file(backup);
     }
@@ -209,10 +206,7 @@ mod tests {
 
         let restored = restore_recovery_snapshot(dir.path(), &doc.id).expect("restore");
         assert_eq!(restored.document.id, doc.id);
-        assert_eq!(
-            restored.path.as_deref(),
-            Some("C:\\Projects\\recovery_scene.mfproj")
-        );
+        assert_eq!(restored.path.as_deref(), Some("C:\\Projects\\recovery_scene.mfproj"));
 
         discard_recovery_snapshot(dir.path(), &doc.id).expect("discard");
         let after = list_recovery_snapshots(dir.path()).expect("list after");

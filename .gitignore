@@ -15,6 +15,7 @@ src-tauri/WixTools/
 
 # Local tooling and verification artifacts
 .playwright-cli/
+build-reports/
 .DS_Store
 Thumbs.db
 *.log

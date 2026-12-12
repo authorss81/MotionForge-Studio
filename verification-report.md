@@ -29,16 +29,17 @@
 - `roadmap.md` — Created complete 37-phase development roadmap with statuses and acceptance criteria.
 - `verification-report.md` — Created structured Batch 1 verification and audit report.
 - `README.md` — Created project overview, `.mfproj` v1 format summary, development commands, and Windows CI guide.
-- `.github/workflows/windows-build.yml` — Created Windows CI workflow (`windows-latest`) running frontend checks, Rust checks, Tauri v2 build, and artifact uploads.
-- `package.json` — Set `motionforge-studio` v0.1.0 identity, added `typecheck`, `lint`, `test` scripts, added `@tauri-apps/api` and `@tauri-apps/plugin-dialog`, and removed unused starter dependencies.
+- `.github/workflows/windows-build.yml` — Hardened Windows CI workflow (`windows-latest`) with explicit `package-lock.json` gate, `actions/setup-node@v4` (`cache: npm`, `cache-dependency-path: package-lock.json`), `Swatinem/rust-cache@v2` (`src-tauri -> target`), PowerShell `$ErrorActionPreference = "Continue"` + `2>&1 | Tee-Object` + strict `$LASTEXITCODE` checks, `npm ci`, `npm audit --audit-level=high`, frontend/Rust checks, Tauri v2 NSIS/MSI packaging, SHA-256 artifact manifest verification, and artifact uploads.
+- `package-lock.json` — Generated deterministic npm lockfile so `actions/setup-node@v4` caching and `npm ci` succeed on GitHub Actions.
+- `package.json` — Set `motionforge-studio` v0.1.0 identity, added `typecheck`, `lint`, `test` scripts, added `@tauri-apps/api` and `@tauri-apps/plugin-dialog`, and removed unused starter dependencies including stale `esbuild@0.25.0` that conflicted with `vite@8` peerOptional resolution.
 - `tsconfig.json` — Enabled strict TypeScript checks (`strict`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`, `noFallthroughCasesInSwitch`).
 - `vite.config.ts` — Aligned `@` alias to `./src` and configured Tauri v2 Vite options while preserving AI Studio HMR guard.
-- `metadata.json`, `index.html`, `.gitignore`, `.env.example` — Updated app identity, strict offline-first zero-external-font posture, and Rust/Tauri/Windows ignore patterns.
+- `metadata.json`, `index.html`, `.gitignore`, `.env.example` — Updated app identity, strict offline-first zero-external-font posture, and Rust/Tauri/Windows/CI report ignore patterns.
 
 ### Tauri v2 & Rust Backend (`src-tauri/`)
-- `src-tauri/Cargo.toml`, `src-tauri/build.rs`, `src-tauri/rustfmt.toml` — Rust crate manifest (`edition = 2021`, `rust-version = 1.77.2`), Tauri v2 build script, and formatting config.
-- `src-tauri/tauri.conf.json` — Tauri v2 desktop window, strict offline CSP, and Windows NSIS/MSI bundle configuration.
-- `src-tauri/capabilities/default.json` — Narrowest practical Tauri v2 capabilities (window sizing/title + native file/confirm dialogs only).
+- `src-tauri/Cargo.toml`, `src-tauri/build.rs`, `src-tauri/rustfmt.toml` — Rust crate manifest (`edition = 2021`, `rust-version = 1.77.2`), Tauri v2 build script, and deterministic formatting config (`max_width = 100`, `fn_call_width = 100`, `newline_style = "Unix"`).
+- `src-tauri/tauri.conf.json` — Tauri v2 desktop window, strict offline CSP, and Windows NSIS/MSI bundle configuration (`timestampUrl: null` for schema-compliant unsigned builds).
+- `src-tauri/capabilities/default.json` — Narrowest practical Tauri v2 capabilities (window sizing/title + `dialog:allow-open` and `dialog:allow-save` only).
 - `src-tauri/icons/{32x32.png,128x128.png,128x128@2x.png,icon.ico}` — Generated valid PNG and Windows ICO application icons.
 - `src-tauri/src/main.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/error.rs` — Entry point, `#![forbid(unsafe_code)]`, typed IPC commands, and structured error serialization.
 - `src-tauri/src/preferences.rs` — Atomic user preferences persistence, bounds clamping, fallback recovery, and unit tests.
@@ -61,13 +62,14 @@
 
 | Build / Check | Command / Workflow | Environment | Result | Details |
 |---|---|---|---|---|
-| Dependency installation | `install_applet_dependencies` | AI Studio Linux (Node v22.23.5) | **PASS** | Dependencies synced cleanly with `package.json`. |
+| Dependency lockfile & audit | `npm install --package-lock-only` & `npm audit --audit-level=moderate` | AI Studio Linux (Node v22.23.5, npm 10.9.9) | **PASS** | Generated `package-lock.json` cleanly after removing unused `esbuild@0.25.0`; `found 0 vulnerabilities`. |
 | TypeScript strict check | `npm run lint` (`tsc --noEmit`) | AI Studio Linux (TypeScript 7.0.2) | **PASS** | Exit code 0; zero type errors, zero unused locals/parameters. |
 | Frontend production bundle | `compile_applet` (`vite build`) | AI Studio Linux (Vite 8.3.0) | **PASS** | Production bundle built cleanly into `dist/`. |
-| Rust formatting check | `cargo fmt --all -- --check` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Configured in `.github/workflows/windows-build.yml`. |
-| Rust clippy lint | `cargo clippy --all-targets -- -D warnings` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Configured in `.github/workflows/windows-build.yml`. |
+| Frontend test runner | `npm test` (`tsx --test ...`) | AI Studio Linux (Node v22.23.5) | **PASS** | 15/15 tests passed via the exact `npm test` script invoked by Windows CI. |
+| Rust formatting check | `cargo fmt --all -- --check` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Statically audited line widths, import ordering, and wrapping; configured in `.github/workflows/windows-build.yml`. |
+| Rust clippy lint | `cargo clippy --all-targets -- -D warnings` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Statically audited & fixed `manual_range_contains`, `field_reassign_with_default`, `redundant_closure`, and `derivable_impls`; configured in `.github/workflows/windows-build.yml`. |
 | Rust compilation check | `cargo check` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Configured in `.github/workflows/windows-build.yml`. |
-| Tauri v2 Windows build & NSIS/MSI bundle | `.github/workflows/windows-build.yml` | GitHub Actions `windows-latest` | **Not run** | Awaiting manual user push to GitHub. |
+| Tauri v2 Windows build & NSIS/MSI bundle | `.github/workflows/windows-build.yml` | GitHub Actions `windows-latest` | **Failed run #1; fixed, awaiting re-run** | Run #1 failed at `actions/setup-node@v4` due to missing `package-lock.json`. Lockfile committed and workflow audited/hardened; ready for re-push. |
 
 ---
 
@@ -95,10 +97,10 @@
 - **Safeguards Verified & Fixes Applied:**
   - Enforced `#![forbid(unsafe_code)]` across the Rust backend (`src-tauri/src/lib.rs`).
   - Tightened `src-tauri/tauri.conf.json` CSP to `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'` and removed external Google Fonts links from `index.html` to enforce strict offline-first zero-network privacy.
-  - Restricted Tauri v2 capabilities strictly to window sizing/title and explicit user-approved `dialog:allow-open`/`save`/`message`/`confirm` — no shell execution, no arbitrary `fs:allow-read-all`.
+  - Restricted Tauri v2 capabilities strictly to window sizing/title and explicit user-approved `dialog:allow-open` and `dialog:allow-save` (removed unused `dialog:allow-message` and `dialog:allow-confirm`) — no shell execution, no arbitrary `fs:allow-read-all`.
   - Enforced `.mfproj` extension checks, null-byte rejection, 50 MB file size cap prior to reading into memory, and strict relative-path validation blocking `..`, leading `/` or `\`, control characters, and Windows drive prefixes (`C:`) on all asset references.
   - Verified zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `window.alert`, or `window.open` calls in `src/`.
-  - Ran `bun audit` across 135 resolved packages: **0 vulnerabilities found**.
+  - Ran `npm audit --audit-level=moderate` against `package-lock.json` and `bun audit`: **0 vulnerabilities found**. Added `npm audit --audit-level=high` gate directly to Windows CI.
 - **Remaining Risks / Checks Not Performed:**
   - Rust `cargo audit` and runtime Windows file-locking edge cases (e.g., antivirus holding an open handle during atomic `fs::rename`) have not been tested locally due to lack of a Windows/Rust environment in AI Studio.
   - No claim of complete security is made; security hardening continues every batch through Phase 36.
@@ -107,23 +109,24 @@
 
 ## F. Code Quality Audit
 
-- **Unused Dependencies Removed:** Removed unused starter dependencies (`@google/genai`, `express`, `dotenv`, `motion`, `autoprefixer`, `@types/express`) and removed `eslint`/`typescript-eslint` after verifying `typescript-eslint` currently rejects TypeScript 7.0.2 (`tsc --noEmit` strict checking remains active and passing).
+- **Unused Dependencies Removed:** Removed unused starter dependencies (`@google/genai`, `express`, `dotenv`, `motion`, `autoprefixer`, `@types/express`, and stale `esbuild@0.25.0` which caused `npm ERESOLVE` with `vite@8`) and removed `eslint`/`typescript-eslint` after verifying `typescript-eslint` currently rejects TypeScript 7.0.2 (`tsc --noEmit` strict checking remains active and passing).
 - **Refactors & Fixes Applied During Audit:**
-  - Fixed `ThemePreference` in `src-tauri/src/preferences.rs` to use `#[derive(Default)]` with `#[default]` to prevent `clippy::derivable_impls` failure in Windows CI.
-  - Fixed `rustfmt` >100-column lines in `src-tauri/src/project/validation.rs` and `src-tauri/src/project/recovery.rs`, and replaced `.map(...).unwrap_or(false)` with `.is_some_and(...)` and flattened nested `if let` blocks for `cargo clippy -- -D warnings` compliance.
+  - Fixed `ThemePreference` in `src-tauri/src/preferences.rs` to use `#[derive(Default)]` with `#[default]` (`clippy::derivable_impls`) and updated test initialization to struct-update syntax (`clippy::field_reassign_with_default`).
+  - Fixed `rustfmt` ASCIIbetical import ordering and line wrapping across `lib.rs`, `validation.rs`, `storage.rs`, and `recovery.rs`; replaced manual FPS bounds comparison with `(MIN_FPS..=MAX_FPS).contains(...)` (`clippy::manual_range_contains`), replaced redundant closures with `char::is_control` / `std::ffi::OsStr::to_str` / `str::to_ascii_lowercase` (`clippy::redundant_closure`), replaced `.map(...).unwrap_or(false)` with `.is_some_and(...)`, and flattened nested `if let` blocks for `cargo clippy --all-targets -- -D warnings`.
+  - Fixed GitHub Actions Windows workflow reliability: added `package-lock.json` lockfile presence check, pinned `cache-dependency-path: package-lock.json`, fixed `Swatinem/rust-cache@v2` `workspaces: "src-tauri -> target"`, wrapped all PowerShell steps with `$ErrorActionPreference = "Continue"`, `2>&1 | Tee-Object`, and explicit `$LASTEXITCODE` checks, switched to `npm ci`, added `npm audit --audit-level=high`, and added SHA-256 artifact verification before upload.
   - Removed internal roadmap batch text from the runtime `LeftWorkspacePanel` footer and improved Status Bar autosave wording (`Autosave ready`).
 - **UI Theme UX Research Summary:** Researched creative desktop software theme ergonomics and user satisfaction (Blender, Clip Studio Paint, Adobe Creative Cloud, Toon Boom UX studies). Findings confirm that zero-color-cast stepped neutral grays (`Studio Dark`, `Paper Light`, and `Neutral Mid-Gray` ~40–50% luminance) prevent simultaneous contrast distortion and pure-black (`#000000`) halation while keeping the central canvas as the perceptual anchor.
 - **Technical Debt Remaining:**
   - Re-introduce ESLint/Biome linting once TypeScript 7.0 support lands in `typescript-eslint` (or add Biome in a future batch if desired).
-  - Verify `src-tauri/Cargo.lock` generation and exact `cargo fmt` compliance on the first GitHub Actions Windows run.
+  - Verify `src-tauri/Cargo.lock` generation and exact `cargo fmt`/`clippy`/`test` compliance on the next GitHub Actions Windows run.
 
 ---
 
 ## G. Windows Verification Status
 
-1. **AI Studio Source & Static Checks:** **PASS** (`tsc --noEmit` strict check, `vite build`, `bun audit`, security grep, Rust static line-length & clippy review).
-2. **AI Studio Automated & Browser Tests:** **PASS** (15/15 frontend unit & persistence tests via `tsx --test`; Playwright Chromium visual & interactive verification Rounds 1 & 2 with 0 console errors).
-3. **GitHub Actions Windows Build (`.github/workflows/windows-build.yml`):** **Not run** — awaiting manual push by user to GitHub.
+1. **AI Studio Source & Static Checks:** **PASS** (`tsc --noEmit` strict check, `vite build`, `npm audit`, JSON/icon validation, security grep, Rust static `rustfmt`/`clippy` audit).
+2. **AI Studio Automated & Browser Tests:** **PASS** (15/15 frontend unit & persistence tests via `npm test`; Playwright Chromium visual & interactive verification Rounds 1 & 2 with 0 console errors).
+3. **GitHub Actions Windows Build (`.github/workflows/windows-build.yml`):** **Run #1 failed** (`actions/setup-node@v4` missing `package-lock.json`); fixed and audited — awaiting user re-push to GitHub for Run #2.
 4. **Manual Windows Installation & Runtime Testing:** **Not run** — awaiting user download and local Windows testing of the CI-generated executable and NSIS/MSI installers.
 
 ---

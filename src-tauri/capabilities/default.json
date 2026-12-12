@@ -11,8 +11,6 @@
     "core:window:allow-is-maximized",
     "core:window:allow-maximize",
     "dialog:allow-open",
-    "dialog:allow-save",
-    "dialog:allow-message",
-    "dialog:allow-confirm"
+    "dialog:allow-save"
   ]
 }

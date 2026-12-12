@@ -5,15 +5,15 @@ pub mod preferences;
 pub mod project;
 
 use error::AppError;
-use preferences::{load_preferences_from_dir, save_preferences_to_dir, AppPreferences};
+use preferences::{AppPreferences, load_preferences_from_dir, save_preferences_to_dir};
 use project::recovery::{
-    discard_recovery_snapshot, list_recovery_snapshots, restore_recovery_snapshot,
-    write_recovery_snapshot, RecoveryEntry,
+    RecoveryEntry, discard_recovery_snapshot, list_recovery_snapshots, restore_recovery_snapshot,
+    write_recovery_snapshot,
 };
 use project::schema::{CreateProjectInput, ProjectDocument, ProjectSummary};
 use project::storage::{
-    create_project_document, open_project_file, save_project_file, OpenProjectResponse,
-    SaveProjectResponse,
+    OpenProjectResponse, SaveProjectResponse, create_project_document, open_project_file,
+    save_project_file,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -66,10 +66,7 @@ fn open_project(path: String) -> Result<OpenProjectResponse, AppError> {
 }
 
 #[tauri::command]
-fn save_project(
-    path: String,
-    document: ProjectDocument,
-) -> Result<SaveProjectResponse, AppError> {
+fn save_project(path: String, document: ProjectDocument) -> Result<SaveProjectResponse, AppError> {
     save_project_file(&path, document)
 }
 

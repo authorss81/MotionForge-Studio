@@ -1,7 +1,7 @@
+use chrono::Utc;
 use crate::error::AppError;
 use crate::project::schema::{CreateProjectInput, ProjectDocument};
 use crate::project::validation::validate_project;
-use chrono::Utc;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::Write;
@@ -33,16 +33,14 @@ pub fn validate_project_file_path(raw_path: &str) -> Result<PathBuf, AppError> {
         return Err(AppError::invalid_path("Project file path cannot be empty."));
     }
     if trimmed.contains('\0') {
-        return Err(AppError::invalid_path(
-            "Project file path contains illegal null byte.",
-        ));
+        return Err(AppError::invalid_path("Project file path contains illegal null byte."));
     }
 
     let path = PathBuf::from(trimmed);
     let ext = path
         .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase());
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase);
 
     if ext.as_deref() != Some(PROJECT_FILE_EXTENSION) {
         return Err(AppError::invalid_path(format!(
@@ -101,7 +99,7 @@ pub fn atomic_write_bytes(target_path: &Path, bytes: &[u8]) -> Result<(), AppErr
 
     let file_name = target_path
         .file_name()
-        .and_then(|name| name.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .ok_or_else(|| AppError::invalid_path("Target file path has no valid file name."))?;
 
     let temp_path = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));

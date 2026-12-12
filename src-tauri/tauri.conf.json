@@ -39,7 +39,7 @@
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
-      "timestampUrl": "",
+      "timestampUrl": null,
       "nsis": {
         "installMode": "currentUser",
         "languages": ["English"],

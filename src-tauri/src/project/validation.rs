@@ -1,6 +1,6 @@
 use crate::error::AppError;
 use crate::project::schema::{
-    AssetReference, ProjectDocument, CURRENT_SCHEMA_VERSION, PROJECT_FORMAT_ID,
+    AssetReference, CURRENT_SCHEMA_VERSION, PROJECT_FORMAT_ID, ProjectDocument,
 };
 use std::collections::HashSet;
 
@@ -24,11 +24,11 @@ pub fn is_valid_hex_color(value: &str) -> bool {
 }
 
 pub fn is_safe_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    if id.is_empty() || id.len() > 128 {
+        return false;
+    }
+    let is_valid_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    id.chars().all(is_valid_char)
 }
 
 pub fn validate_relative_asset_path(path: &str) -> Result<(), AppError> {
@@ -37,22 +37,16 @@ pub fn validate_relative_asset_path(path: &str) -> Result<(), AppError> {
             "Asset relative path must be between 1 and 512 characters.",
         ));
     }
-    if path.contains('\0') || path.chars().any(|c| c.is_control()) {
-        return Err(AppError::invalid_path(
-            "Asset path contains invalid control characters.",
-        ));
+    if path.contains('\0') || path.chars().any(char::is_control) {
+        return Err(AppError::invalid_path("Asset path contains invalid control characters."));
     }
     if path.starts_with('/') || path.starts_with('\\') {
-        return Err(AppError::invalid_path(
-            "Asset path must be relative to the project directory.",
-        ));
+        return Err(AppError::invalid_path("Asset path must be relative to the project directory."));
     }
     // Reject Windows drive prefixes such as C:\ or C:/
     let bytes = path.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return Err(AppError::invalid_path(
-            "Asset path must not include a drive prefix.",
-        ));
+        return Err(AppError::invalid_path("Asset path must not include a drive prefix."));
     }
     for segment in path.split(['/', '\\']) {
         if segment == ".." || segment.is_empty() {
@@ -70,10 +64,7 @@ fn validate_asset_list(
 ) -> Result<(), AppError> {
     for asset in assets {
         if !is_safe_id(&asset.id) {
-            return Err(AppError::validation(format!(
-                "Asset has invalid identifier: {}",
-                asset.id
-            )));
+            return Err(AppError::validation(format!("Invalid asset identifier: {}", asset.id)));
         }
         if !seen.insert(asset.id.clone()) {
             return Err(AppError::validation(format!(
@@ -123,10 +114,7 @@ pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
         )));
     }
 
-    if !doc.settings.fps.is_finite()
-        || doc.settings.fps < MIN_FPS
-        || doc.settings.fps > MAX_FPS
-    {
+    if !doc.settings.fps.is_finite() || !(MIN_FPS..=MAX_FPS).contains(&doc.settings.fps) {
         return Err(AppError::validation(format!(
             "Frame rate must be between {MIN_FPS} and {MAX_FPS} FPS."
         )));
@@ -158,10 +146,7 @@ pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
             return Err(AppError::validation("Scene ID is empty or malformed."));
         }
         if !scene_ids.insert(scene.id.clone()) {
-            return Err(AppError::validation(format!(
-                "Duplicate scene ID '{}'.",
-                scene.id
-            )));
+            return Err(AppError::validation(format!("Duplicate scene ID '{}'.", scene.id)));
         }
         if scene.id == doc.active_scene_id {
             active_scene_found = true;
