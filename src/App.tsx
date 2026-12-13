@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
-import { CanvasStage } from './components/CanvasStage';
+import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { LeftWorkspacePanel } from './components/LeftWorkspacePanel';
 import { MainToolbar } from './components/MainToolbar';
 import { MenuBar } from './components/MenuBar';
@@ -50,20 +50,41 @@ import {
   type RecentProjectEntry,
   type RecoveryEntry,
 } from './types/project';
+import {
+  addColorToPalette,
+  createCustomPalette,
+  deleteCustomPalette,
+  loadColorStudioState,
+  normalizeHexColor,
+  pushRecentColor,
+  removeColorFromPalette,
+  renameCustomPalette,
+  saveColorStudioState,
+  type ColorStudioState,
+} from './utils/colorSystem';
 import { renderProjectThumbnail } from './utils/compositor';
 import {
+  BUILT_IN_BRUSH_PRESETS,
   DEFAULT_TOOL_SETTINGS,
+  applyBrushPresetToSettings,
   clampBrushSize,
+  createBrushPresetFromSettings,
+  loadCustomBrushPresets,
+  saveCustomBrushPresets,
+  type BrushPreset,
   type StudioToolId,
   type ToolSettings,
 } from './utils/drawingEngine';
 import {
   clearCelImage,
+  clearCelsInRange,
   createBlankCelAtFrame,
   deleteCelAtFrame,
+  deleteCelsInRange,
   duplicateCelAtFrame,
   setCelDuration,
   updateCelImage,
+  type FrameRange,
 } from './utils/frameOps';
 import {
   addRasterLayer,
@@ -78,6 +99,17 @@ import {
   toggleLayerVisibility,
 } from './utils/layerOps';
 import {
+  DEFAULT_ONION_SKIN_SETTINGS,
+  clampOnionSkinSettings,
+  type OnionSkinSettings,
+} from './utils/onionSkin';
+import {
+  DEFAULT_PLAYBACK_STATE,
+  advancePlaybackClock,
+  getEffectivePlaybackBounds,
+  type PlaybackState,
+} from './utils/playback';
+import {
   canRedo,
   canUndo,
   createHistory,
@@ -87,6 +119,11 @@ import {
   type HistoryState,
 } from './utils/projectHistory';
 import { MAX_PROJECT_FILE_BYTES } from './utils/projectValidation';
+import {
+  createFullCanvasSelection,
+  type SelectionState,
+  type TransformState,
+} from './utils/selectionOps';
 import { isEditableElement, matchShortcut } from './utils/shortcuts';
 import { applyThemeToDocument, resolveTheme } from './utils/theme';
 import {
@@ -129,10 +166,19 @@ export default function App() {
   const [showProjectManager, setShowProjectManager] = useState(true);
   const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
 
-  // Phase 5 & 6 workspace state
+  // Phase 5–13 workspace state
   const [viewport, setViewport] = useState<ViewportState>(() => computeActualSizeViewport());
   const [fitTrigger, setFitTrigger] = useState(0);
   const [toolSettings, setToolSettings] = useState<ToolSettings>(DEFAULT_TOOL_SETTINGS);
+  const [customBrushPresets, setCustomBrushPresets] = useState<BrushPreset[]>(() =>
+    loadCustomBrushPresets(),
+  );
+  const [colorStudio, setColorStudio] = useState<ColorStudioState>(() => loadColorStudioState());
+  const [onionSkin, setOnionSkin] = useState<OnionSkinSettings>(DEFAULT_ONION_SKIN_SETTINGS);
+  const [playback, setPlayback] = useState<PlaybackState>(DEFAULT_PLAYBACK_STATE);
+  const [selectedRange, setSelectedRange] = useState<FrameRange | null>(null);
+  const [selection, setSelection] = useState<SelectionState | null>(null);
+  const [transform, setTransform] = useState<TransformState | null>(null);
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -143,22 +189,46 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canvasStageRef = useRef<CanvasStageHandle>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   const project = history ? history.present : null;
   const projectRef = useRef<ProjectDocument | null>(null);
   const projectPathRef = useRef<string | null>(null);
+  const toolColorRef = useRef<string>(toolSettings.color);
 
   useEffect(() => {
     projectRef.current = project;
     projectPathRef.current = projectPath;
   }, [project, projectPath]);
 
+  useEffect(() => {
+    toolColorRef.current = toolSettings.color;
+  }, [toolSettings.color]);
+
+  // Reset transient selection/range/playback whenever switching projects
+  useEffect(() => {
+    setSelection(null);
+    setTransform(null);
+    setSelectedRange(null);
+    setPlayback((prev) => ({ ...prev, playing: false, rangeStart: null, rangeEnd: null }));
+  }, [project?.id]);
+
+  // Keep playback range synchronized with timeline frame range selection
+  useEffect(() => {
+    setPlayback((prev) => ({
+      ...prev,
+      rangeStart: selectedRange?.start ?? null,
+      rangeEnd: selectedRange?.end ?? null,
+    }));
+  }, [selectedRange]);
+
   const resolvedTheme = resolveTheme(preferences.theme, systemPrefersDark);
   const showingLibrary = !project || showProjectManager;
   const activeScene = project ? getActiveScene(project) : null;
   const activeLayer = project ? getActiveLayer(project) : null;
   const canDeleteActiveLayer = Boolean(activeScene && activeScene.layers.length > 1 && activeLayer);
+  const allBrushPresets: BrushPreset[] = [...BUILT_IN_BRUSH_PRESETS, ...customBrushPresets];
 
   const showNotice = useCallback((message: string) => {
     setNotice(message);
@@ -415,12 +485,315 @@ export default function App() {
     [updateProject],
   );
 
-  // Phase 6 & 8: Stroke & Cel operations (all undoable)
+  // Phase 6, 8 & 12: Stroke commit & auto-record recent ink colour
   const handleCommitCelStroke = useCallback(
     (layerId: string, frame: number, pngDataUrl: string) => {
       updateProject((current) => updateCelImage(current, layerId, frame, pngDataUrl));
+      setColorStudio((prev) => {
+        const nextRecent = pushRecentColor(prev.recentColors, toolColorRef.current);
+        if (nextRecent[0] === prev.recentColors[0]) {
+          return prev;
+        }
+        const nextState = { ...prev, recentColors: nextRecent };
+        saveColorStudioState(nextState);
+        return nextState;
+      });
     },
     [updateProject],
+  );
+
+  // Phase 9: Frame range clear & delete
+  const handleClearRangeArtwork = useCallback(() => {
+    if (!project || !activeLayer || !selectedRange) return;
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) =>
+      clearCelsInRange(current, activeLayer.id, selectedRange.start, selectedRange.end),
+    );
+    showNotice(`Cleared artwork across frames F${selectedRange.start}–F${selectedRange.end}.`);
+  }, [project, activeLayer, selectedRange, updateProject, showNotice]);
+
+  const handleDeleteRangeCels = useCallback(() => {
+    if (!project || !activeLayer || !selectedRange) return;
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) =>
+      deleteCelsInRange(current, activeLayer.id, selectedRange.start, selectedRange.end),
+    );
+    showNotice(`Deleted cels in frames F${selectedRange.start}–F${selectedRange.end}.`);
+  }, [project, activeLayer, selectedRange, updateProject, showNotice]);
+
+  // Phase 10: Fixed-FPS Playback Clock & Onion Skinning controls
+  const handleTogglePlay = useCallback(() => {
+    if (!projectRef.current) return;
+    setPlayback((prev) => {
+      if (!prev.playing) {
+        const doc = projectRef.current;
+        if (doc) {
+          const bounds = getEffectivePlaybackBounds(
+            doc.settings.totalFrames,
+            prev.rangeStart,
+            prev.rangeEnd,
+          );
+          if (
+            doc.timeline.currentFrame < bounds.start ||
+            doc.timeline.currentFrame >= bounds.end
+          ) {
+            handleSelectFrame(bounds.start);
+          }
+        }
+      }
+      return { ...prev, playing: !prev.playing };
+    });
+  }, [handleSelectFrame]);
+
+  const handleStopPlayback = useCallback(() => {
+    setPlayback((prev) => ({ ...prev, playing: false }));
+    const doc = projectRef.current;
+    if (doc) {
+      const bounds = getEffectivePlaybackBounds(
+        doc.settings.totalFrames,
+        playback.rangeStart,
+        playback.rangeEnd,
+      );
+      handleSelectFrame(bounds.start);
+    }
+  }, [handleSelectFrame, playback.rangeStart, playback.rangeEnd]);
+
+  const handleToggleLoop = useCallback(() => {
+    setPlayback((prev) => ({ ...prev, loop: !prev.loop }));
+  }, []);
+
+  const handleChangeOnionSkin = useCallback((partial: Partial<OnionSkinSettings>) => {
+    setOnionSkin((prev) => clampOnionSkinSettings(partial, prev));
+  }, []);
+
+  // Deterministic requestAnimationFrame playback loop (only runs while playing!)
+  useEffect(() => {
+    if (!playback.playing || showingLibrary || !project) {
+      return;
+    }
+    let rafId = 0;
+    let lastTimestamp = performance.now();
+    let accumulatorMs = 0;
+
+    const tick = (now: number) => {
+      const deltaMs = Math.max(0, now - lastTimestamp);
+      lastTimestamp = now;
+      const currentDoc = projectRef.current;
+      if (!currentDoc) {
+        setPlayback((prev) => ({ ...prev, playing: false }));
+        return;
+      }
+
+      const result = advancePlaybackClock(
+        currentDoc.timeline.currentFrame,
+        accumulatorMs,
+        deltaMs,
+        currentDoc.settings.fps,
+        currentDoc.settings.totalFrames,
+        playback.loop,
+        playback.rangeStart,
+        playback.rangeEnd,
+      );
+      accumulatorMs = result.nextAccumulatorMs;
+
+      if (result.nextFrame !== currentDoc.timeline.currentFrame) {
+        handleSelectFrame(result.nextFrame);
+      }
+      if (result.shouldStop) {
+        setPlayback((prev) => ({ ...prev, playing: false }));
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    playback.playing,
+    playback.loop,
+    playback.rangeStart,
+    playback.rangeEnd,
+    showingLibrary,
+    project?.id,
+    handleSelectFrame,
+  ]);
+
+  // Phase 11: Selection & Transform handlers
+  const handleSelectAll = useCallback(() => {
+    if (!project) return;
+    canvasStageRef.current?.cancelTransform();
+    setSelection(createFullCanvasSelection(project.settings.width, project.settings.height));
+    showNotice('Selected entire canvas.');
+  }, [project, showNotice]);
+
+  const handleDeselect = useCallback(() => {
+    canvasStageRef.current?.cancelTransform();
+    setSelection(null);
+  }, []);
+
+  const handleStartTransform = useCallback(() => {
+    if (!selection) {
+      showNotice('Create a selection first before transforming.');
+      return;
+    }
+    setPlayback((prev) => (prev.playing ? { ...prev, playing: false } : prev));
+    const started = canvasStageRef.current?.startTransform();
+    if (started) {
+      showNotice('Transform mode active. Drag handles, Flip, Enter to apply, Esc to cancel.');
+    }
+  }, [selection, showNotice]);
+
+  const handleCommitTransform = useCallback(() => {
+    if (canvasStageRef.current?.commitTransform()) {
+      showNotice('Applied selection transform.');
+    }
+  }, [showNotice]);
+
+  const handleCancelTransform = useCallback(() => {
+    canvasStageRef.current?.cancelTransform();
+    showNotice('Cancelled transform.');
+  }, [showNotice]);
+
+  const handleFlipTransform = useCallback((axis: 'x' | 'y') => {
+    canvasStageRef.current?.flipTransform(axis);
+  }, []);
+
+  const handleDeleteSelectionPixels = useCallback(() => {
+    if (canvasStageRef.current?.deleteSelectionPixels()) {
+      showNotice('Cleared selected pixels.');
+    }
+  }, [showNotice]);
+
+  // Phase 12: Colour Studio, Swap/Reset, Eyedropper & Custom Palettes
+  const updateColorStudio = useCallback((updater: (prev: ColorStudioState) => ColorStudioState) => {
+    setColorStudio((prev) => {
+      const next = updater(prev);
+      saveColorStudioState(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeColor = useCallback((hex: string) => {
+    const normalized = normalizeHexColor(hex);
+    if (!normalized) return;
+    setToolSettings((prev) => ({ ...prev, color: normalized }));
+  }, []);
+
+  const handlePickColor = useCallback(
+    (hex: string) => {
+      const normalized = normalizeHexColor(hex);
+      if (!normalized) return;
+      setToolSettings((prev) => ({ ...prev, color: normalized }));
+      updateColorStudio((prev) => ({
+        ...prev,
+        recentColors: pushRecentColor(prev.recentColors, normalized),
+      }));
+      showNotice(`Sampled colour ${normalized}.`);
+    },
+    [updateColorStudio, showNotice],
+  );
+
+  const handleSwapColors = useCallback(() => {
+    setToolSettings((prev) => ({
+      ...prev,
+      color: prev.secondaryColor,
+      secondaryColor: prev.color,
+    }));
+  }, []);
+
+  const handleResetColors = useCallback(() => {
+    setToolSettings((prev) => ({
+      ...prev,
+      color: '#1A1A1A',
+      secondaryColor: '#FFFFFF',
+    }));
+  }, []);
+
+  const handleSelectPalette = useCallback(
+    (paletteId: string) => {
+      updateColorStudio((prev) => ({ ...prev, activePaletteId: paletteId }));
+    },
+    [updateColorStudio],
+  );
+
+  const handleCreatePalette = useCallback(
+    (name: string) => {
+      updateColorStudio((prev) => createCustomPalette(prev, name, [toolColorRef.current]));
+      showNotice(`Created palette "${name}".`);
+    },
+    [updateColorStudio, showNotice],
+  );
+
+  const handleRenamePalette = useCallback(
+    (paletteId: string, name: string) => {
+      updateColorStudio((prev) => renameCustomPalette(prev, paletteId, name));
+      showNotice(`Renamed palette to "${name}".`);
+    },
+    [updateColorStudio, showNotice],
+  );
+
+  const handleDeletePalette = useCallback(
+    (paletteId: string) => {
+      updateColorStudio((prev) => deleteCustomPalette(prev, paletteId));
+      showNotice('Deleted custom palette.');
+    },
+    [updateColorStudio, showNotice],
+  );
+
+  const handleAddColorToPalette = useCallback(
+    (paletteId: string, hex: string) => {
+      updateColorStudio((prev) => addColorToPalette(prev, paletteId, hex));
+      showNotice(`Added ${hex.toUpperCase()} to palette.`);
+    },
+    [updateColorStudio, showNotice],
+  );
+
+  const handleRemoveColorFromPalette = useCallback(
+    (paletteId: string, index: number) => {
+      updateColorStudio((prev) => removeColorFromPalette(prev, paletteId, index));
+    },
+    [updateColorStudio],
+  );
+
+  // Phase 13: Brush Presets
+  const handleApplyBrushPreset = useCallback(
+    (preset: BrushPreset) => {
+      setToolSettings((prev) => applyBrushPresetToSettings(prev, preset));
+      showNotice(`Brush preset: ${preset.name}`);
+    },
+    [showNotice],
+  );
+
+  const handleSaveCustomBrushPreset = useCallback(
+    (name: string) => {
+      const preset = createBrushPresetFromSettings(name, toolSettings);
+      setCustomBrushPresets((prev) => {
+        const next = [...prev, preset];
+        saveCustomBrushPresets(next);
+        return next;
+      });
+      setToolSettings((prev) => ({ ...prev, activePresetId: preset.id }));
+      showNotice(`Saved custom brush "${preset.name}".`);
+    },
+    [toolSettings, showNotice],
+  );
+
+  const handleDeleteCustomBrushPreset = useCallback(
+    (presetId: string) => {
+      setCustomBrushPresets((prev) => {
+        const next = prev.filter((p) => p.id !== presetId);
+        saveCustomBrushPresets(next);
+        return next;
+      });
+      showNotice('Deleted custom brush preset.');
+    },
+    [showNotice],
   );
 
   const handleCreateBlankCel = useCallback(() => {
@@ -955,7 +1328,11 @@ export default function App() {
       const isCanvasShortcut =
         matched.startsWith('tool.') ||
         matched.startsWith('view.') ||
-        matched.startsWith('timeline.');
+        matched.startsWith('timeline.') ||
+        matched === 'edit.selectAll' ||
+        matched === 'edit.deselect' ||
+        matched === 'edit.transform' ||
+        matched === 'edit.deleteSelection';
       if (isCanvasShortcut && (!project || showProjectManager)) {
         return;
       }
@@ -981,6 +1358,18 @@ export default function App() {
         case 'edit.redoY':
           handleRedo();
           break;
+        case 'edit.selectAll':
+          handleSelectAll();
+          break;
+        case 'edit.deselect':
+          handleDeselect();
+          break;
+        case 'edit.transform':
+          handleStartTransform();
+          break;
+        case 'edit.deleteSelection':
+          handleDeleteSelectionPixels();
+          break;
         case 'tool.brush':
           handleSelectTool('brush');
           break;
@@ -990,8 +1379,23 @@ export default function App() {
         case 'tool.eraser':
           handleSelectTool('eraser');
           break;
+        case 'tool.selectRect':
+          handleSelectTool('select-rect');
+          break;
+        case 'tool.selectLasso':
+          handleSelectTool('select-lasso');
+          break;
+        case 'tool.eyedropper':
+          handleSelectTool('eyedropper');
+          break;
         case 'tool.hand':
           handleSelectTool('hand');
+          break;
+        case 'tool.swapColors':
+          handleSwapColors();
+          break;
+        case 'tool.resetColors':
+          handleResetColors();
           break;
         case 'tool.sizeDown':
           setToolSettings((prev) => ({ ...prev, size: clampBrushSize(prev.size - 2) }));
@@ -1012,6 +1416,12 @@ export default function App() {
         case 'view.actual':
           handleActualSize();
           break;
+        case 'timeline.playPause':
+          handleTogglePlay();
+          break;
+        case 'timeline.onionSkin':
+          handleChangeOnionSkin({ enabled: !onionSkin.enabled });
+          break;
         case 'timeline.prevFrame':
           if (project) {
             handleSelectFrame(project.timeline.currentFrame - 1);
@@ -1022,11 +1432,22 @@ export default function App() {
             handleSelectFrame(project.timeline.currentFrame + 1);
           }
           break;
+        case 'timeline.firstFrame':
+          handleSelectFrame(1);
+          break;
+        case 'timeline.lastFrame':
+          if (project) {
+            handleSelectFrame(project.settings.totalFrames);
+          }
+          break;
         case 'timeline.blankCel':
           handleCreateBlankCel();
           break;
         case 'timeline.holdPlus':
           handleChangeCelHold(1);
+          break;
+        case 'timeline.holdMinus':
+          handleChangeCelHold(-1);
           break;
         case 'workspace.prefs':
           setPreferencesOpen(true);
@@ -1059,15 +1480,24 @@ export default function App() {
     aboutOpen,
     errorModal,
     pendingGuard,
+    onionSkin.enabled,
     runGuardedAction,
     handleSave,
     handleUndo,
     handleRedo,
+    handleSelectAll,
+    handleDeselect,
+    handleStartTransform,
+    handleDeleteSelectionPixels,
     handleSelectTool,
+    handleSwapColors,
+    handleResetColors,
     handleZoomIn,
     handleZoomOut,
     handleFitView,
     handleActualSize,
+    handleTogglePlay,
+    handleChangeOnionSkin,
     handleSelectFrame,
     handleCreateBlankCel,
     handleChangeCelHold,
@@ -1099,6 +1529,11 @@ export default function App() {
         canDeleteLayer={canDeleteActiveLayer}
         canUndo={canUndo(history)}
         canRedo={canRedo(history)}
+        hasSelection={selection !== null}
+        isTransforming={transform !== null}
+        isPlaying={playback.playing}
+        loopPlayback={playback.loop}
+        onionSkinEnabled={onionSkin.enabled}
         layout={preferences.layout}
         theme={preferences.theme}
         onOpenProjectLibrary={() => setShowProjectManager(true)}
@@ -1109,9 +1544,17 @@ export default function App() {
         onCloseProject={() => runGuardedAction('close')}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onSelectAll={handleSelectAll}
+        onDeselect={handleDeselect}
+        onStartTransform={handleStartTransform}
+        onDeleteSelectionPixels={handleDeleteSelectionPixels}
         onAddLayer={handleAddLayer}
         onDuplicateLayer={() => handleDuplicateLayer()}
         onDeleteLayer={() => handleDeleteLayer()}
+        onTogglePlay={handleTogglePlay}
+        onStopPlayback={handleStopPlayback}
+        onToggleLoop={handleToggleLoop}
+        onToggleOnionSkin={() => handleChangeOnionSkin({ enabled: !onionSkin.enabled })}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
         onFitView={handleFitView}
@@ -1275,20 +1718,32 @@ export default function App() {
 
             <ToolRail
               toolSettings={toolSettings}
+              onionSkinEnabled={onionSkin.enabled}
               disabled={!project}
               onSelectTool={handleSelectTool}
+              onSwapColors={handleSwapColors}
+              onResetColors={handleResetColors}
+              onToggleOnionSkin={() => handleChangeOnionSkin({ enabled: !onionSkin.enabled })}
               onClearActiveCel={handleClearCelArtwork}
             />
 
             {project && (
               <CanvasStage
+                ref={canvasStageRef}
                 project={project}
                 showGrid={preferences.layout.showStageGrid}
                 showRulers={preferences.layout.showStageRulers}
                 toolSettings={toolSettings}
+                onionSkin={onionSkin}
+                isPlaying={playback.playing}
+                selection={selection}
+                transform={transform}
                 viewport={viewport}
                 fitTrigger={fitTrigger}
                 onChangeViewport={setViewport}
+                onChangeSelection={setSelection}
+                onChangeTransform={setTransform}
+                onPickColor={handlePickColor}
                 onCommitCelStroke={handleCommitCelStroke}
                 onBlockedDraw={showNotice}
               />
@@ -1310,7 +1765,30 @@ export default function App() {
                   width={preferences.layout.rightPanelWidth}
                   project={project}
                   toolSettings={toolSettings}
+                  brushPresets={allBrushPresets}
+                  colorStudio={colorStudio}
+                  selection={selection}
+                  transform={transform}
                   onChangeToolSettings={setToolSettings}
+                  onApplyBrushPreset={handleApplyBrushPreset}
+                  onSaveCustomBrushPreset={handleSaveCustomBrushPreset}
+                  onDeleteCustomBrushPreset={handleDeleteCustomBrushPreset}
+                  onChangeColor={handleChangeColor}
+                  onSwapColors={handleSwapColors}
+                  onResetColors={handleResetColors}
+                  onSelectPalette={handleSelectPalette}
+                  onCreatePalette={handleCreatePalette}
+                  onRenamePalette={handleRenamePalette}
+                  onDeletePalette={handleDeletePalette}
+                  onAddColorToPalette={handleAddColorToPalette}
+                  onRemoveColorFromPalette={handleRemoveColorFromPalette}
+                  onSelectAll={handleSelectAll}
+                  onDeselect={handleDeselect}
+                  onStartTransform={handleStartTransform}
+                  onCommitTransform={handleCommitTransform}
+                  onCancelTransform={handleCancelTransform}
+                  onFlipTransform={handleFlipTransform}
+                  onDeleteSelectionPixels={handleDeleteSelectionPixels}
                   onClearActiveCel={handleClearCelArtwork}
                   onUpdateProject={updateProject}
                 />
@@ -1333,14 +1811,24 @@ export default function App() {
               <TimelineFrameworkPanel
                 height={preferences.layout.timelinePanelHeight}
                 project={project}
+                playback={playback}
+                onionSkin={onionSkin}
+                selectedRange={selectedRange}
                 onSelectFrame={handleSelectFrame}
+                onSelectFrameRange={setSelectedRange}
                 onSelectLayer={handleSelectLayer}
                 onChangeZoom={handleChangeTimelineZoom}
+                onTogglePlay={handleTogglePlay}
+                onStopPlayback={handleStopPlayback}
+                onToggleLoop={handleToggleLoop}
+                onChangeOnionSkin={handleChangeOnionSkin}
                 onCreateBlankCel={handleCreateBlankCel}
                 onDuplicateCel={handleDuplicateCel}
                 onDeleteCel={handleDeleteCel}
                 onChangeCelHold={handleChangeCelHold}
                 onClearCelArtwork={handleClearCelArtwork}
+                onClearRangeArtwork={handleClearRangeArtwork}
+                onDeleteRangeCels={handleDeleteRangeCels}
               />
             </>
           )}

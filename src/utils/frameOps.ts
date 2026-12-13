@@ -317,3 +317,70 @@ export function stepFrame(doc: ProjectDocument, delta: number): ProjectDocument 
     },
   };
 }
+
+export interface FrameRange {
+  start: number;
+  end: number;
+}
+
+export function normalizeFrameRange(
+  anchor: number,
+  focus: number,
+  totalFrames: number,
+): FrameRange {
+  const maxFrame = Math.max(MIN_TOTAL_FRAMES, Math.floor(totalFrames));
+  const a = Math.max(MIN_TOTAL_FRAMES, Math.min(maxFrame, Math.floor(anchor)));
+  const b = Math.max(MIN_TOTAL_FRAMES, Math.min(maxFrame, Math.floor(focus)));
+  return {
+    start: Math.min(a, b),
+    end: Math.max(a, b),
+  };
+}
+
+export function jumpToFrame(doc: ProjectDocument, frame: number): ProjectDocument {
+  const clamped = Math.max(
+    MIN_TOTAL_FRAMES,
+    Math.min(doc.settings.totalFrames, Math.floor(Number.isFinite(frame) ? frame : 1)),
+  );
+  if (clamped === doc.timeline.currentFrame) {
+    return doc;
+  }
+  return {
+    ...doc,
+    timeline: {
+      ...doc.timeline,
+      currentFrame: clamped,
+    },
+  };
+}
+
+export function clearCelsInRange(
+  doc: ProjectDocument,
+  layerId: string,
+  startFrame: number,
+  endFrame: number,
+): ProjectDocument {
+  const range = normalizeFrameRange(startFrame, endFrame, doc.settings.totalFrames);
+  return updateLayerCels(doc, layerId, (cels) =>
+    cels.map((cel) => {
+      const celEnd = cel.frameIndex + cel.durationFrames - 1;
+      const overlaps = cel.frameIndex <= range.end && celEnd >= range.start;
+      return overlaps ? { ...cel, imageDataUrl: null } : cel;
+    }),
+  );
+}
+
+export function deleteCelsInRange(
+  doc: ProjectDocument,
+  layerId: string,
+  startFrame: number,
+  endFrame: number,
+): ProjectDocument {
+  const range = normalizeFrameRange(startFrame, endFrame, doc.settings.totalFrames);
+  return updateLayerCels(doc, layerId, (cels) =>
+    cels.filter((cel) => {
+      const celEnd = cel.frameIndex + cel.durationFrames - 1;
+      return celEnd < range.start || cel.frameIndex > range.end;
+    }),
+  );
+}

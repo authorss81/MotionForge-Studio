@@ -1,14 +1,49 @@
 import type { BlendMode } from '../types/project';
+import { hexToRgbaString } from './colorSystem';
+import { generateId } from './projectValidation';
 
-export type StudioToolId = 'brush' | 'pencil' | 'eraser' | 'hand';
+export type StudioToolId =
+  | 'brush'
+  | 'pencil'
+  | 'eraser'
+  | 'hand'
+  | 'select-rect'
+  | 'select-lasso'
+  | 'eyedropper';
+
+export type DrawableToolId = 'brush' | 'pencil' | 'eraser';
+export type PressureCurveMode = 'soft' | 'linear' | 'firm';
 
 export interface ToolSettings {
   tool: StudioToolId;
   size: number;
   opacity: number;
   color: string;
+  secondaryColor: string;
   smoothing: number;
+  hardness: number;
+  spacing: number;
   pressureSensitivity: boolean;
+  pressureCurve: PressureCurveMode;
+  sizeDynamics: number;
+  opacityDynamics: number;
+  activePresetId: string;
+}
+
+export interface BrushPreset {
+  id: string;
+  name: string;
+  tool: DrawableToolId;
+  builtIn: boolean;
+  size: number;
+  opacity: number;
+  smoothing: number;
+  hardness: number;
+  spacing: number;
+  pressureSensitivity: boolean;
+  pressureCurve: PressureCurveMode;
+  sizeDynamics: number;
+  opacityDynamics: number;
 }
 
 export interface StrokePoint {
@@ -17,13 +52,121 @@ export interface StrokePoint {
   pressure: number;
 }
 
+export const MIN_BRUSH_SIZE = 1;
+export const MAX_BRUSH_SIZE = 200;
+export const MIN_BRUSH_SPACING = 0.05;
+export const MAX_BRUSH_SPACING = 1.0;
+export const BRUSH_PRESETS_STORAGE_KEY = 'motionforge_custom_brush_presets_v1';
+export const MAX_CUSTOM_BRUSH_PRESETS = 24;
+export const MAX_PRESET_NAME_LEN = 36;
+
+export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
+  {
+    id: 'preset-studio-inker',
+    name: 'Studio Inker',
+    tool: 'brush',
+    builtIn: true,
+    size: 10,
+    opacity: 1,
+    smoothing: 0.42,
+    hardness: 0.94,
+    spacing: 0.1,
+    pressureSensitivity: true,
+    pressureCurve: 'linear',
+    sizeDynamics: 0.65,
+    opacityDynamics: 0.05,
+  },
+  {
+    id: 'preset-soft-airbrush',
+    name: 'Soft Airbrush',
+    tool: 'brush',
+    builtIn: true,
+    size: 42,
+    opacity: 0.42,
+    smoothing: 0.35,
+    hardness: 0.1,
+    spacing: 0.12,
+    pressureSensitivity: true,
+    pressureCurve: 'soft',
+    sizeDynamics: 0.25,
+    opacityDynamics: 0.65,
+  },
+  {
+    id: 'preset-graphite-sketch',
+    name: 'Graphite Sketch',
+    tool: 'pencil',
+    builtIn: true,
+    size: 4,
+    opacity: 0.85,
+    smoothing: 0.28,
+    hardness: 0.88,
+    spacing: 0.12,
+    pressureSensitivity: true,
+    pressureCurve: 'firm',
+    sizeDynamics: 0.45,
+    opacityDynamics: 0.4,
+  },
+  {
+    id: 'preset-felt-marker',
+    name: 'Felt Marker',
+    tool: 'brush',
+    builtIn: true,
+    size: 18,
+    opacity: 0.86,
+    smoothing: 0.48,
+    hardness: 0.88,
+    spacing: 0.1,
+    pressureSensitivity: true,
+    pressureCurve: 'linear',
+    sizeDynamics: 0.2,
+    opacityDynamics: 0.12,
+  },
+  {
+    id: 'preset-calligraphy',
+    name: 'Calligraphy Ink',
+    tool: 'brush',
+    builtIn: true,
+    size: 15,
+    opacity: 1,
+    smoothing: 0.56,
+    hardness: 0.98,
+    spacing: 0.08,
+    pressureSensitivity: true,
+    pressureCurve: 'firm',
+    sizeDynamics: 0.88,
+    opacityDynamics: 0,
+  },
+  {
+    id: 'preset-soft-eraser',
+    name: 'Soft Eraser',
+    tool: 'eraser',
+    builtIn: true,
+    size: 28,
+    opacity: 0.92,
+    smoothing: 0.3,
+    hardness: 0.28,
+    spacing: 0.14,
+    pressureSensitivity: true,
+    pressureCurve: 'soft',
+    sizeDynamics: 0.25,
+    opacityDynamics: 0.35,
+  },
+];
+
 export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   tool: 'brush',
   size: 10,
   opacity: 1,
   color: '#1A1A1A',
-  smoothing: 0.35,
+  secondaryColor: '#FFFFFF',
+  smoothing: 0.42,
+  hardness: 0.94,
+  spacing: 0.1,
   pressureSensitivity: true,
+  pressureCurve: 'linear',
+  sizeDynamics: 0.65,
+  opacityDynamics: 0.05,
+  activePresetId: 'preset-studio-inker',
 };
 
 export const STUDIO_INK_SWATCHES: readonly string[] = [
@@ -36,9 +179,6 @@ export const STUDIO_INK_SWATCHES: readonly string[] = [
   '#7A52C7',
   '#D46A2E',
 ];
-
-export const MIN_BRUSH_SIZE = 1;
-export const MAX_BRUSH_SIZE = 200;
 
 export function clampBrushSize(size: number): number {
   if (!Number.isFinite(size)) {
@@ -56,9 +196,43 @@ export function clampBrushOpacity(opacity: number): number {
 
 export function clampSmoothing(smoothing: number): number {
   if (!Number.isFinite(smoothing)) {
-    return 0.35;
+    return 0.42;
   }
   return Number(Math.min(0.85, Math.max(0, smoothing)).toFixed(2));
+}
+
+export function clampHardness(hardness: number): number {
+  if (!Number.isFinite(hardness)) {
+    return DEFAULT_TOOL_SETTINGS.hardness;
+  }
+  return Number(Math.min(1, Math.max(0, hardness)).toFixed(2));
+}
+
+export function clampSpacing(spacing: number): number {
+  if (!Number.isFinite(spacing)) {
+    return DEFAULT_TOOL_SETTINGS.spacing;
+  }
+  return Number(Math.min(MAX_BRUSH_SPACING, Math.max(MIN_BRUSH_SPACING, spacing)).toFixed(2));
+}
+
+export function clampDynamics(value: number, fallback = 0.5): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return Number(Math.min(1, Math.max(0, value)).toFixed(2));
+}
+
+export function applyPressureCurve(pressure: number, curve: PressureCurveMode): number {
+  const p = Math.min(1, Math.max(0.05, Number.isFinite(pressure) ? pressure : 1));
+  switch (curve) {
+    case 'soft':
+      return Number(Math.pow(p, 0.65).toFixed(4));
+    case 'firm':
+      return Number(Math.pow(p, 1.55).toFixed(4));
+    case 'linear':
+    default:
+      return p;
+  }
 }
 
 export function normalizePointerPressure(
@@ -89,12 +263,20 @@ export function smoothStrokePoint(
   };
 }
 
+export function midpointStrokePoint(a: StrokePoint, b: StrokePoint): StrokePoint {
+  return {
+    x: (a.x + b.x) * 0.5,
+    y: (a.y + b.y) * 0.5,
+    pressure: (a.pressure + b.pressure) * 0.5,
+  };
+}
+
 export function interpolateStrokeSegment(
   from: StrokePoint,
   to: StrokePoint,
   spacingPx: number,
 ): StrokePoint[] {
-  const step = Math.max(0.75, spacingPx);
+  const step = Math.max(0.65, spacingPx);
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const distance = Math.hypot(dx, dy);
@@ -111,6 +293,45 @@ export function interpolateStrokeSegment(
       x: from.x + dx * t,
       y: from.y + dy * t,
       pressure: from.pressure + (to.pressure - from.pressure) * t,
+    });
+  }
+  return points;
+}
+
+/**
+ * Evaluates and samples points smoothly along a C1-continuous quadratic Bézier curve
+ * B(t) = (1-t)^2 * start + 2(1-t)t * control + t^2 * end.
+ * Used between consecutive stroke midpoints so freehand animation ink curves are silky smooth.
+ */
+export function sampleQuadraticBezierCurve(
+  start: StrokePoint,
+  control: StrokePoint,
+  end: StrokePoint,
+  spacingPx: number,
+): StrokePoint[] {
+  const step = Math.max(0.65, spacingPx);
+  const chord = Math.hypot(end.x - start.x, end.y - start.y);
+  const polyLength =
+    Math.hypot(control.x - start.x, control.y - start.y) +
+    Math.hypot(end.x - control.x, end.y - control.y);
+  const estimatedLength = (chord + polyLength) * 0.5;
+
+  if (estimatedLength <= 0.001) {
+    return [end];
+  }
+
+  const count = Math.max(2, Math.ceil(estimatedLength / step));
+  const points: StrokePoint[] = [];
+  for (let i = 1; i <= count; i += 1) {
+    const t = i / count;
+    const inv = 1 - t;
+    const w0 = inv * inv;
+    const w1 = 2 * inv * t;
+    const w2 = t * t;
+    points.push({
+      x: w0 * start.x + w1 * control.x + w2 * end.x,
+      y: w0 * start.y + w1 * control.y + w2 * end.y,
+      pressure: w0 * start.pressure + w1 * control.pressure + w2 * end.pressure,
     });
   }
   return points;
@@ -134,62 +355,92 @@ export function blendModeToCanvasComposite(mode: BlendMode): GlobalCompositeOper
   }
 }
 
+export function computeEffectiveDabMetrics(
+  point: StrokePoint,
+  settings: ToolSettings,
+): { radius: number; dabAlpha: number } {
+  const shapedPressure = settings.pressureSensitivity
+    ? applyPressureCurve(point.pressure, settings.pressureCurve)
+    : 1;
+  const sizeFactor = 1 - settings.sizeDynamics + settings.sizeDynamics * shapedPressure;
+  const effectiveSize = Math.max(1, settings.size * sizeFactor);
+
+  // For soft feathered brushes (low hardness), modulate per-dab alpha gently so overlaps stay smooth
+  const opacityFactor = 1 - settings.opacityDynamics + settings.opacityDynamics * shapedPressure;
+  const softCompensation =
+    settings.tool === 'brush' && settings.hardness < 0.7
+      ? Math.max(0.18, 0.28 + settings.hardness * 0.72)
+      : 1;
+  const dabAlpha = Math.max(0.02, Math.min(1, opacityFactor * softCompensation));
+
+  return {
+    radius: effectiveSize / 2,
+    dabAlpha,
+  };
+}
+
 export function drawDabOnContext(
   ctx: CanvasRenderingContext2D,
   point: StrokePoint,
   settings: ToolSettings,
 ): void {
-  const effectiveSize = Math.max(1, settings.size * (0.25 + 0.75 * point.pressure));
-  const radius = effectiveSize / 2;
+  const { radius, dabAlpha } = computeEffectiveDabMetrics(point, settings);
+  const hardness = clampHardness(settings.hardness);
 
   ctx.save();
   if (settings.tool === 'eraser') {
     ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = `rgba(0, 0, 0, ${settings.opacity})`;
-    ctx.beginPath();
-    ctx.arc(point.x, point.y, Math.max(0.5, radius), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  if (settings.tool === 'pencil') {
-    // Crisp high-definition pencil mark
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = settings.color;
-    const snappedX = Math.round(point.x - radius);
-    const snappedY = Math.round(point.y - radius);
-    const diameter = Math.max(1, Math.round(effectiveSize));
-    if (diameter <= 2) {
-      ctx.fillRect(snappedX, snappedY, diameter, diameter);
-    } else {
+    const alpha = Math.max(0.02, Math.min(1, settings.opacity * dabAlpha));
+    if (radius <= 2 || hardness >= 0.96) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
       ctx.beginPath();
-      ctx.arc(Math.round(point.x), Math.round(point.y), radius, 0, Math.PI * 2);
+      ctx.arc(point.x, point.y, Math.max(0.5, radius), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const innerR = radius * Math.max(0, Math.min(0.95, hardness * 0.92));
+      const gradient = ctx.createRadialGradient(point.x, point.y, innerR, point.x, point.y, radius);
+      gradient.addColorStop(0, `rgba(0, 0, 0, ${alpha})`);
+      gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
     return;
   }
 
-  // Smooth anti-aliased studio brush with subtle soft edge
+  if (settings.tool === 'pencil') {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = hexToRgbaString(settings.color, dabAlpha);
+    const diameter = Math.max(1, Math.round(radius * 2));
+    if (diameter <= 2) {
+      ctx.fillRect(Math.round(point.x - radius), Math.round(point.y - radius), diameter, diameter);
+    } else {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, Math.max(0.6, radius), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Smooth studio brush with true-color radial feathering (no dark halo artifacts)
   ctx.globalCompositeOperation = 'source-over';
-  if (radius <= 2.5) {
-    ctx.fillStyle = settings.color;
+  if (radius <= 1.75 || hardness >= 0.99) {
+    ctx.fillStyle = hexToRgbaString(settings.color, dabAlpha);
     ctx.beginPath();
     ctx.arc(point.x, point.y, Math.max(0.6, radius), 0, Math.PI * 2);
     ctx.fill();
   } else {
-    const gradient = ctx.createRadialGradient(
-      point.x,
-      point.y,
-      radius * 0.55,
-      point.x,
-      point.y,
-      radius,
+    const innerR = radius * Math.max(0, Math.min(0.94, hardness * 0.92));
+    const gradient = ctx.createRadialGradient(point.x, point.y, innerR, point.x, point.y, radius);
+    gradient.addColorStop(0, hexToRgbaString(settings.color, dabAlpha));
+    gradient.addColorStop(
+      Math.max(0.15, Math.min(0.92, hardness * 0.85)),
+      hexToRgbaString(settings.color, dabAlpha * (0.45 + 0.55 * hardness)),
     );
-    gradient.addColorStop(0, settings.color);
-    gradient.addColorStop(0.82, settings.color);
-    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    gradient.addColorStop(1, hexToRgbaString(settings.color, 0));
     ctx.fillStyle = gradient;
     ctx.beginPath();
     ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
@@ -198,15 +449,208 @@ export function drawDabOnContext(
   ctx.restore();
 }
 
+export function getDabSpacingPx(settings: ToolSettings): number {
+  const spacingRatio = clampSpacing(settings.spacing);
+  return Math.max(0.75, settings.size * spacingRatio);
+}
+
 export function drawStrokeSegmentOnContext(
   ctx: CanvasRenderingContext2D,
   from: StrokePoint,
   to: StrokePoint,
   settings: ToolSettings,
 ): void {
-  const spacing = Math.max(1, settings.size * (settings.tool === 'pencil' ? 0.2 : 0.22));
-  const points = interpolateStrokeSegment(from, to, spacing);
+  const points = interpolateStrokeSegment(from, to, getDabSpacingPx(settings));
   for (const pt of points) {
     drawDabOnContext(ctx, pt, settings);
+  }
+}
+
+export function drawSmoothQuadraticSegmentOnContext(
+  ctx: CanvasRenderingContext2D,
+  start: StrokePoint,
+  control: StrokePoint,
+  end: StrokePoint,
+  settings: ToolSettings,
+): void {
+  const points = sampleQuadraticBezierCurve(start, control, end, getDabSpacingPx(settings));
+  for (const pt of points) {
+    drawDabOnContext(ctx, pt, settings);
+  }
+}
+
+/**
+ * Renders a smooth tapered S-curve preview of the active brush settings into a preview canvas.
+ */
+export function renderBrushPreviewCurve(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  settings: ToolSettings,
+): void {
+  ctx.clearRect(0, 0, width, height);
+  if (width <= 0 || height <= 0) return;
+
+  const previewSettings: ToolSettings = {
+    ...settings,
+    tool: settings.tool === 'eraser' ? 'brush' : settings.tool === 'pencil' ? 'pencil' : 'brush',
+    color: settings.tool === 'eraser' ? '#8E96A4' : settings.color,
+    size: Math.min(settings.size, Math.max(6, Math.round(height * 0.42))),
+  };
+
+  const marginX = Math.max(14, previewSettings.size * 0.65);
+  const spanX = Math.max(10, width - marginX * 2);
+  const centerY = height / 2;
+  const ampY = Math.max(4, height * 0.24);
+
+  const sampleCount = 18;
+  const controlPts: StrokePoint[] = [];
+  for (let i = 0; i <= sampleCount; i += 1) {
+    const t = i / sampleCount;
+    const x = marginX + spanX * t;
+    const y = centerY - Math.sin(t * Math.PI * 2) * ampY;
+    // Taper entry and exit pressure so dynamics are immediately visible
+    const taper = Math.sin(t * Math.PI);
+    const pressure = 0.22 + 0.78 * taper;
+    controlPts.push({ x, y, pressure });
+  }
+
+  ctx.save();
+  ctx.globalAlpha = previewSettings.opacity;
+  const first = controlPts[0];
+  const second = controlPts[1];
+  if (first && second) {
+    drawDabOnContext(ctx, first, previewSettings);
+    const firstMid = midpointStrokePoint(first, second);
+    drawStrokeSegmentOnContext(ctx, first, firstMid, previewSettings);
+    let prevMid = firstMid;
+    for (let i = 1; i < controlPts.length - 1; i += 1) {
+      const curr = controlPts[i]!;
+      const next = controlPts[i + 1]!;
+      const nextMid = midpointStrokePoint(curr, next);
+      drawSmoothQuadraticSegmentOnContext(ctx, prevMid, curr, nextMid, previewSettings);
+      prevMid = nextMid;
+    }
+    const last = controlPts[controlPts.length - 1]!;
+    drawStrokeSegmentOnContext(ctx, prevMid, last, previewSettings);
+  }
+  ctx.restore();
+}
+
+export function applyBrushPresetToSettings(
+  current: ToolSettings,
+  preset: BrushPreset,
+): ToolSettings {
+  return {
+    ...current,
+    tool: preset.tool,
+    size: clampBrushSize(preset.size),
+    opacity: clampBrushOpacity(preset.opacity),
+    smoothing: clampSmoothing(preset.smoothing),
+    hardness: clampHardness(preset.hardness),
+    spacing: clampSpacing(preset.spacing),
+    pressureSensitivity: preset.pressureSensitivity,
+    pressureCurve: preset.pressureCurve,
+    sizeDynamics: clampDynamics(preset.sizeDynamics, 0.5),
+    opacityDynamics: clampDynamics(preset.opacityDynamics, 0.1),
+    activePresetId: preset.id,
+  };
+}
+
+export function createBrushPresetFromSettings(
+  name: string,
+  settings: ToolSettings,
+): BrushPreset {
+  const cleanName = name.trim().replace(/\s+/g, ' ').slice(0, MAX_PRESET_NAME_LEN) || 'Custom Brush';
+  const tool: DrawableToolId =
+    settings.tool === 'pencil' || settings.tool === 'eraser' ? settings.tool : 'brush';
+  return {
+    id: generateId('preset'),
+    name: cleanName,
+    tool,
+    builtIn: false,
+    size: clampBrushSize(settings.size),
+    opacity: clampBrushOpacity(settings.opacity),
+    smoothing: clampSmoothing(settings.smoothing),
+    hardness: clampHardness(settings.hardness),
+    spacing: clampSpacing(settings.spacing),
+    pressureSensitivity: settings.pressureSensitivity,
+    pressureCurve: settings.pressureCurve,
+    sizeDynamics: clampDynamics(settings.sizeDynamics, 0.5),
+    opacityDynamics: clampDynamics(settings.opacityDynamics, 0.1),
+  };
+}
+
+function isValidPressureCurve(value: unknown): value is PressureCurveMode {
+  return value === 'soft' || value === 'linear' || value === 'firm';
+}
+
+function isDrawableTool(value: unknown): value is DrawableToolId {
+  return value === 'brush' || value === 'pencil' || value === 'eraser';
+}
+
+export function loadCustomBrushPresets(
+  customStorage?: Pick<Storage, 'getItem' | 'setItem'>,
+): BrushPreset[] {
+  const storage =
+    customStorage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  if (!storage) return [];
+
+  try {
+    const raw = storage.getItem(BRUSH_PRESETS_STORAGE_KEY);
+    if (!raw || raw.length > 100_000) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+
+    const presets: BrushPreset[] = [];
+    for (const item of parsed) {
+      if (presets.length >= MAX_CUSTOM_BRUSH_PRESETS) break;
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.id !== 'string' || !/^[a-zA-Z0-9_-]{3,64}$/.test(rec.id)) continue;
+      if (typeof rec.name !== 'string') continue;
+      const cleanName = rec.name.trim().replace(/\s+/g, ' ').slice(0, MAX_PRESET_NAME_LEN);
+      if (!cleanName) continue;
+      if (!isDrawableTool(rec.tool)) continue;
+
+      presets.push({
+        id: rec.id,
+        name: cleanName,
+        tool: rec.tool,
+        builtIn: false,
+        size: clampBrushSize(typeof rec.size === 'number' ? rec.size : 10),
+        opacity: clampBrushOpacity(typeof rec.opacity === 'number' ? rec.opacity : 1),
+        smoothing: clampSmoothing(typeof rec.smoothing === 'number' ? rec.smoothing : 0.4),
+        hardness: clampHardness(typeof rec.hardness === 'number' ? rec.hardness : 0.9),
+        spacing: clampSpacing(typeof rec.spacing === 'number' ? rec.spacing : 0.12),
+        pressureSensitivity:
+          typeof rec.pressureSensitivity === 'boolean' ? rec.pressureSensitivity : true,
+        pressureCurve: isValidPressureCurve(rec.pressureCurve) ? rec.pressureCurve : 'linear',
+        sizeDynamics: clampDynamics(typeof rec.sizeDynamics === 'number' ? rec.sizeDynamics : 0.5),
+        opacityDynamics: clampDynamics(
+          typeof rec.opacityDynamics === 'number' ? rec.opacityDynamics : 0.1,
+        ),
+      });
+    }
+    return presets;
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomBrushPresets(
+  presets: readonly BrushPreset[],
+  customStorage?: Pick<Storage, 'getItem' | 'setItem'>,
+): void {
+  const storage =
+    customStorage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  if (!storage) return;
+  try {
+    const customOnly = presets
+      .filter((p) => !p.builtIn)
+      .slice(0, MAX_CUSTOM_BRUSH_PRESETS);
+    storage.setItem(BRUSH_PRESETS_STORAGE_KEY, JSON.stringify(customOnly));
+  } catch {
+    // Ignore storage quota errors gracefully
   }
 }

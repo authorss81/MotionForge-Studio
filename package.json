@@ -10,7 +10,7 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/projectValidation.test.ts src/utils/projectHistory.test.ts src/utils/theme.test.ts src/utils/viewport.test.ts src/utils/drawingEngine.test.ts src/utils/layerOps.test.ts src/utils/frameOps.test.ts src/services/browserStorage.test.ts"
+    "test": "tsx --test src/utils/projectValidation.test.ts src/utils/projectHistory.test.ts src/utils/theme.test.ts src/utils/viewport.test.ts src/utils/drawingEngine.test.ts src/utils/layerOps.test.ts src/utils/frameOps.test.ts src/utils/onionSkin.test.ts src/utils/playback.test.ts src/utils/selectionOps.test.ts src/utils/colorSystem.test.ts src/services/browserStorage.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

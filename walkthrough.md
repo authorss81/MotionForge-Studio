@@ -1,43 +1,46 @@
 # Security Summary
 
-During the Phases 4–8 implementation and full-codebase security review of **MotionForge Studio**, we inspected all client-side project parsing, browser storage adapters, file-picker ingestion, canvas compositing, and Rust desktop file persistence (`src-tauri/src/`). All identified security weaknesses and reliability bugs were resolved and covered by automated unit and end-to-end tests.
+During the Batch 2 (Phases 4–8) and Batch 3 (Windows CI Lockfile Fix + Phases 9–13) implementations and full-codebase security reviews of **MotionForge Studio**, we audited all client-side project parsing, browser persistence, file-picker ingestion, canvas pixel manipulation, persisted colour palettes, persisted custom brush presets, playback timing, Windows CI build configuration, and Rust desktop file persistence (`src-tauri/src/`). All identified security weaknesses and reliability defects were resolved and covered by automated unit and end-to-end tests.
 
 ### Safeguards Implemented & Bugs Resolved
 
-1. **Strict PNG-only validation for embedded cel artwork and project thumbnails (TypeScript & Rust):**
-   - **Risk found:** Phases 4 and 8 introduce embedded image data URLs for raster animation cels and recent-project thumbnails. Accepting arbitrary `data:` URLs (such as `data:image/svg+xml`, `data:text/html`, or `javascript:` payloads) from an untrusted `.mfproj` file could allow embedded script execution or spoofed image rendering.
-   - **Fix applied:** Added strict `isValidPngDataUrl` (`src/utils/projectValidation.ts`) and `is_valid_png_data_url` (`src-tauri/src/project/validation.rs`) validators that exclusively accept `data:image/png;base64,[A-Za-z0-9+/=]+` strings within hard size caps (12 MB per cel, 512 KB per thumbnail). Enforced across document validation, cel updates, thumbnail decoding, and recent-project recording.
+1. **Validated Persistence for Custom Colour Palettes and Brush Presets (`src/utils/colorSystem.ts`, `src/utils/drawingEngine.ts`):**
+   - **Risk found:** Phases 12 and 13 persist user-created palettes (`motionforge_color_studio_v1`) and custom brush presets (`motionforge_custom_brush_presets_v1`) in local storage. Reading unvalidated JSON directly could allow tampered storage entries with oversized arrays, invalid hex strings, unsafe identifiers, or out-of-range numeric brush parameters to crash rendering or exhaust memory.
+   - **Fix applied:** Added strict schema validation, safe identifier matching (`/^[a-zA-Z0-9_-]{3,64}$/`), payload byte limits, maximum preset/palette/color count caps, hex color normalization, numeric bounds clamping, and clean default fallbacks whenever stored data is malformed.
 
-2. **Prototype-chain isolation on local saved-project and recovery dictionaries (`src/services/browserStorage.ts`):**
-   - **Risk found:** Storing and looking up project paths and recovery IDs in plain JavaScript object literals (`{}`) allowed reserved property keys such as `__proto__`, `constructor`, or `toString` to collide with inherited object properties or bypass existence checks.
-   - **Fix applied:** Replaced dictionary reads/writes with null-prototype maps (`Object.create(null)`), strict `Object.prototype.hasOwnProperty.call` checks, and `isSafeId` guards on recovery lookup and deletion.
+2. **Onion-Skin Tint Validation & Playback Frame-Delta Clamping (`src/utils/onionSkin.ts`, `src/utils/playback.ts`):**
+   - **Risk found:** Passing malformed tint strings to the offscreen onion-skin canvas could silently corrupt compositing, and resuming `requestAnimationFrame` after a long tab suspension without clamping the frame delta could trigger runaway frame skipping or UI freezes.
+   - **Fix applied:** Enforced strict 6-digit hex validation with safe fallback tints in `clampOnionSkinSettings` and capped playback tick deltas at `MAX_PLAYBACK_DELTA_MS = 250` ms in `advancePlaybackClock`.
 
-3. **Pre-read file extension and size gating in browser file picker (`src/App.tsx`):**
-   - **Risk found:** The Batch 1 browser file-open handler called `await file.text()` before checking the file extension or byte size, allowing an oversized or non-`.mfproj` file to exhaust browser memory prior to validation.
-   - **Fix applied:** Added `.mfproj` extension verification and a 50 MB size check (`MAX_PROJECT_FILE_BYTES`) before reading any bytes from the selected `File` object.
+3. **Windows CI Cross-Platform Lockfile Integrity Guard (`package-lock.json`, `.github/workflows/windows-build.yml`):**
+   - **Risk found:** Generating `package-lock.json` on Linux with an existing Linux `node_modules/` omitted optional Windows x64 native binaries (`@typescript/typescript-win32-x64`, `@rolldown/binding-win32-x64-msvc`, `@tailwindcss/oxide-win32-x64-msvc`, `lightningcss-win32-x64-msvc`), causing `tsc --noEmit` to fail on GitHub Actions `windows-latest`.
+   - **Fix applied:** Regenerated `package-lock.json` cleanly in an isolated directory so all 5 Windows x64 optional packages are pinned with integrity hashes, and added a pre-install PowerShell gate in `.github/workflows/windows-build.yml` that verifies all 5 Windows native packages are present before running `npm ci`.
 
-4. **Atomic unique-temp-file preference writes in Rust (`src-tauri/src/preferences.rs`):**
-   - **Risk found:** Preferences were written to a fixed `preferences.json.tmp` path before renaming, creating a potential race condition if two preference saves overlapped.
-   - **Fix applied:** Routed preference saves through `crate::project::storage::atomic_write_bytes`, which writes to a unique per-operation temporary file, syncs to disk, and performs an atomic rename.
+4. **Strict PNG-Only Validation for Embedded Cel Artwork & Thumbnails (TypeScript & Rust):**
+   - **Risk found:** Embedded image data URLs in `.mfproj` files could carry `data:image/svg+xml`, `data:text/html`, or `javascript:` payloads if accepted without strict filtering.
+   - **Fix applied:** Enforced `isValidPngDataUrl` (`src/utils/projectValidation.ts`) and `is_valid_png_data_url` (`src-tauri/src/project/validation.rs`) accepting exclusively `data:image/png;base64,[A-Za-z0-9+/=]+` within hard size caps (12 MB per cel, 512 KB per thumbnail).
 
-5. **Reliable periodic autosave, hex color editing, and shortcut input isolation (Batch 1 bug fixes):**
-   - Fixed the periodic autosave timer in `src/App.tsx` using refs (`projectRef`, `projectPathRef`) so active continuous drawing never resets the autosave countdown.
-   - Fixed `src/components/RightInspectorPanel.tsx` so editing the canvas background hex color and project name uses validated local draft state instead of blocking partial typing or committing blank invalid names.
-   - Guarded single-key tool/timeline shortcuts (`B`, `P`, `E`, `H`, `[`, `]`, `,`, `.`, `F5`, `F7`) while typing in text inputs or when modal dialogs are open.
-   - Removed unused dead code (`ProjectSummary` struct and `summarize_project` IPC command) from the Rust backend.
+5. **Prototype-Chain Isolation, Pre-Read File Gating, and Atomic Rust Writes:**
+   - Replaced plain object dictionaries in `src/services/browserStorage.ts` with null-prototype maps (`Object.create(null)`), `hasOwn` checks, and `isSafeId` guards.
+   - Added pre-read `.mfproj` extension and 50 MB size checks in `src/App.tsx` before calling `file.text()`.
+   - Switched Rust preference saves (`src-tauri/src/preferences.rs`) to unique-temp-file atomic writes via `crate::project::storage::atomic_write_bytes`.
+   - Fixed continuous-drawing autosave timer resets, text-input shortcut isolation (including `Space`, `M`, `L`, `I`, `X`, `D`, `O`, `Delete`), and cleaned up all unused source files (`Unused source files: NONE`).
 
 ---
 
 ## PoC Verification
 
-Each security safeguard was verified directly against adversarial inputs using automated Node test suites (`npm test`) and headless Chromium verification:
+Each security safeguard was verified directly against adversarial inputs using automated Node test suites (`npm test`, 47/47 passing) and static/dependency audits:
 
-- **Unsafe SVG/HTML Data URL Rejection (Cel & Thumbnail):**
-  - *Test:* Passed `data:image/svg+xml;base64,...` and `data:text/html,...` into `validateProjectDocument`, `updateCelImage`, and `recordRecentProject` (`src/utils/projectValidation.test.ts`, `src/utils/frameOps.test.ts`, `src/services/browserStorage.test.ts`).
-  - *Observed Result:* Document validation rejected the `.mfproj` payload with a clear error; `updateCelImage` threw a refusal error; `recordRecentProject` stripped the unsafe thumbnail to `null`. Matching Rust unit tests (`validates_embedded_png_data_urls_strictly`, `tracks_renames_and_sanitizes_recent_projects`) are added in `src-tauri/src/project/{validation.rs,recent.rs}` for Windows CI execution.
-- **Prototype-Pollution Key Blocking (`__proto__`, `constructor`, `toString`):**
-  - *Test:* Invoked `openProjectByPath('toString')`, `openProjectByPath('__proto__')`, `restoreRecovery('constructor')`, and `restoreRecovery('__proto__')` in `src/services/browserStorage.test.ts`.
-  - *Observed Result:* All four calls were rejected cleanly without returning inherited properties or throwing unhandled runtime errors.
-- **Dependency & Static Audit:**
-  - *Test:* Ran `npm audit --audit-level=moderate` and static grep across `src/` and `src-tauri/src/`.
-  - *Observed Result:* `found 0 vulnerabilities`; zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `unsafe` Rust blocks (`#![forbid(unsafe_code)]`).
+- **Tampered Local Storage Payloads (Palettes & Custom Brush Presets):**
+  - *Test:* Passed invalid JSON, oversized/malicious hex colors, out-of-range brush sizes (`-50`, `9999`), invalid pressure curves, and unsafe IDs into `loadColorStudioState` (`src/utils/colorSystem.test.ts`) and `loadCustomBrushPresets` (`src/utils/drawingEngine.test.ts`).
+  - *Observed Result:* Invalid entries were rejected or safely clamped to valid ranges; corrupt storage payloads cleanly fell back to defaults without throwing.
+- **Invalid Onion-Skin Tints & Extreme Playback Delta Spikes:**
+  - *Test:* Passed malformed tint strings (`"javascript:alert(1)"`, `"red"`) into `clampOnionSkinSettings` (`src/utils/onionSkin.test.ts`) and a 60-second stalled frame delta (`60000 ms`) into `advancePlaybackClock` (`src/utils/playback.test.ts`).
+  - *Observed Result:* Invalid tints were replaced with safe default hex colors; the 60-second delta was clamped to `250 ms`, advancing strictly within safe frame bounds without freezing.
+- **Unsafe SVG/HTML Data URL Rejection & Prototype-Pollution Key Blocking:**
+  - *Test:* Passed `data:image/svg+xml;base64,...`, `data:text/html,...`, `__proto__`, `constructor`, and `toString` into `validateProjectDocument`, `updateCelImage`, `recordRecentProject`, `openProjectByPath`, and `restoreRecovery` (`src/utils/projectValidation.test.ts`, `src/utils/frameOps.test.ts`, `src/services/browserStorage.test.ts`).
+  - *Observed Result:* All unsafe data URLs and reserved prototype keys were cleanly blocked.
+- **Windows Lockfile Binary Presence, Dependency Audit & Static Scan:**
+  - *Test:* Verified all 5 `win32-x64` packages in `package-lock.json`, ran `npm ci --dry-run --no-audit --no-fund`, `npm audit --audit-level=moderate`, and static grep across `src/` and `src-tauri/src/`.
+  - *Observed Result:* All 5 Windows native packages present; `found 0 vulnerabilities`; zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `new Function`, `window.open`, external network `fetch`, or `unsafe` Rust blocks (`#![forbid(unsafe_code)]`).

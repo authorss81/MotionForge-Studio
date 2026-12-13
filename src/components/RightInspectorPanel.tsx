@@ -1,19 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  BoxSelect,
+  Check,
   CheckCircle2,
   Eraser,
+  FlipHorizontal2,
+  FlipVertical2,
   Hand,
+  Lasso,
+  Move,
   Paintbrush,
   Pencil,
+  Pipette,
+  Plus,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { ProjectDocument } from '../types/project';
+import type { ColorStudioState } from '../utils/colorSystem';
 import {
   MAX_BRUSH_SIZE,
+  MAX_PRESET_NAME_LEN,
   MIN_BRUSH_SIZE,
-  STUDIO_INK_SWATCHES,
   clampBrushSize,
+  clampHardness,
+  clampSpacing,
+  renderBrushPreviewCurve,
+  type BrushPreset,
+  type PressureCurveMode,
   type StudioToolId,
   type ToolSettings,
 } from '../utils/drawingEngine';
@@ -29,12 +44,37 @@ import {
   MIN_TOTAL_FRAMES,
   validateProjectDocument,
 } from '../utils/projectValidation';
+import type { SelectionState, TransformState } from '../utils/selectionOps';
+import { ColorStudioTab } from './ColorStudioTab';
 
 interface RightInspectorPanelProps {
   width: number;
   project: ProjectDocument | null;
   toolSettings: ToolSettings;
+  brushPresets: readonly BrushPreset[];
+  colorStudio: ColorStudioState;
+  selection: SelectionState | null;
+  transform: TransformState | null;
   onChangeToolSettings: (updater: (prev: ToolSettings) => ToolSettings) => void;
+  onApplyBrushPreset: (preset: BrushPreset) => void;
+  onSaveCustomBrushPreset: (name: string) => void;
+  onDeleteCustomBrushPreset: (presetId: string) => void;
+  onChangeColor: (hex: string) => void;
+  onSwapColors: () => void;
+  onResetColors: () => void;
+  onSelectPalette: (paletteId: string) => void;
+  onCreatePalette: (name: string) => void;
+  onRenamePalette: (paletteId: string, name: string) => void;
+  onDeletePalette: (paletteId: string) => void;
+  onAddColorToPalette: (paletteId: string, hex: string) => void;
+  onRemoveColorFromPalette: (paletteId: string, index: number) => void;
+  onSelectAll: () => void;
+  onDeselect: () => void;
+  onStartTransform: () => void;
+  onCommitTransform: () => void;
+  onCancelTransform: () => void;
+  onFlipTransform: (axis: 'x' | 'y') => void;
+  onDeleteSelectionPixels: () => void;
   onClearActiveCel: () => void;
   onUpdateProject: (updater: (current: ProjectDocument) => ProjectDocument) => void;
 }
@@ -43,25 +83,56 @@ const TOOL_META: readonly { id: StudioToolId; label: string; icon: typeof Paintb
   { id: 'brush', label: 'Brush', icon: Paintbrush },
   { id: 'pencil', label: 'Pencil', icon: Pencil },
   { id: 'eraser', label: 'Eraser', icon: Eraser },
+  { id: 'select-rect', label: 'Rect', icon: BoxSelect },
+  { id: 'select-lasso', label: 'Lasso', icon: Lasso },
+  { id: 'eyedropper', label: 'Pick', icon: Pipette },
   { id: 'hand', label: 'Hand', icon: Hand },
+];
+
+const PRESSURE_CURVES: readonly { id: PressureCurveMode; label: string }[] = [
+  { id: 'soft', label: 'Soft' },
+  { id: 'linear', label: 'Linear' },
+  { id: 'firm', label: 'Firm' },
 ];
 
 export function RightInspectorPanel({
   width,
   project,
   toolSettings,
+  brushPresets,
+  colorStudio,
+  selection,
+  transform,
   onChangeToolSettings,
+  onApplyBrushPreset,
+  onSaveCustomBrushPreset,
+  onDeleteCustomBrushPreset,
+  onChangeColor,
+  onSwapColors,
+  onResetColors,
+  onSelectPalette,
+  onCreatePalette,
+  onRenamePalette,
+  onDeletePalette,
+  onAddColorToPalette,
+  onRemoveColorFromPalette,
+  onSelectAll,
+  onDeselect,
+  onStartTransform,
+  onCommitTransform,
+  onCancelTransform,
+  onFlipTransform,
+  onDeleteSelectionPixels,
   onClearActiveCel,
   onUpdateProject,
 }: RightInspectorPanelProps) {
-  const [activeTab, setActiveTab] = useState<'tool' | 'document'>('tool');
-  const [inkHexDraft, setInkHexDraft] = useState(toolSettings.color);
+  const [activeTab, setActiveTab] = useState<'tool' | 'color' | 'document'>('tool');
   const [bgHexDraft, setBgHexDraft] = useState(project?.settings.backgroundColor ?? '#FFFFFF');
   const [nameDraft, setNameDraft] = useState(project?.metadata.name ?? '');
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
 
-  useEffect(() => {
-    setInkHexDraft(toolSettings.color);
-  }, [toolSettings.color]);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     if (project) {
@@ -69,6 +140,16 @@ export function RightInspectorPanel({
       setNameDraft(project.metadata.name);
     }
   }, [project?.id, project?.settings.backgroundColor, project?.metadata.name]);
+
+  // Live smooth curve brush stroke preview inside Tool tab
+  useEffect(() => {
+    if (activeTab !== 'tool') return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderBrushPreviewCurve(ctx, canvas.width, canvas.height, toolSettings);
+  }, [activeTab, toolSettings]);
 
   if (!project) {
     return (
@@ -81,8 +162,8 @@ export function RightInspectorPanel({
           <h2 className="text-xs font-semibold text-[var(--text-primary)]">Inspector</h2>
         </div>
         <div className="p-4 text-xs text-[var(--text-secondary)]">
-          Open or create a project to adjust drawing tools, ink colors, canvas resolution, and
-          document metadata.
+          Open or create a project to adjust brushes, colour palettes, selection transforms, and
+          document settings.
         </div>
       </aside>
     );
@@ -93,6 +174,16 @@ export function RightInspectorPanel({
   const validation = validateProjectDocument(project);
   const durationSeconds = (project.settings.totalFrames / Math.max(1, project.settings.fps)).toFixed(2);
   const aspectRatio = (project.settings.width / Math.max(1, project.settings.height)).toFixed(2);
+
+  const isDrawableTool =
+    toolSettings.tool === 'brush' ||
+    toolSettings.tool === 'pencil' ||
+    toolSettings.tool === 'eraser';
+  const isSelectionContext =
+    toolSettings.tool === 'select-rect' ||
+    toolSettings.tool === 'select-lasso' ||
+    selection !== null ||
+    transform !== null;
 
   const inputClass =
     'w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] transition-colors focus:border-[var(--accent)]';
@@ -149,253 +240,598 @@ export function RightInspectorPanel({
         aria-label="Inspector views"
         className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'tool'}
-          onClick={() => setActiveTab('tool')}
-          className={`flex-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'tool'
-              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          Tool
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'document'}
-          onClick={() => setActiveTab('document')}
-          className={`flex-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'document'
-              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          Document
-        </button>
+        {(
+          [
+            { id: 'tool', label: 'Tool' },
+            { id: 'color', label: 'Color' },
+            { id: 'document', label: 'Document' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`flex-1 rounded px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === tab.id
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-3.5">
-        {activeTab === 'tool' ? (
+        {activeTab === 'tool' && (
           <>
-            {/* Tool Picker */}
+            {/* Active Tool Grid (Balanced 4 + 3 layout) */}
             <section aria-labelledby="tool-select-heading" className="space-y-1.5">
               <h3 id="tool-select-heading" className="text-xs font-semibold text-[var(--text-primary)]">
                 Active Tool
               </h3>
-              <div className="grid grid-cols-2 gap-1.5">
-                {TOOL_META.map((item) => {
-                  const Icon = item.icon;
-                  const active = toolSettings.tool === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onChangeToolSettings((prev) => ({ ...prev, tool: item.id }))}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-chrome)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
+              <div className="space-y-1">
+                <div className="grid grid-cols-4 gap-1">
+                  {TOOL_META.filter((item) =>
+                    item.id === 'brush' ||
+                    item.id === 'pencil' ||
+                    item.id === 'eraser' ||
+                    item.id === 'hand',
+                  ).map((item) => {
+                    const Icon = item.icon;
+                    const active = toolSettings.tool === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangeToolSettings((prev) => ({ ...prev, tool: item.id }))}
+                        className={`inline-flex items-center justify-center gap-1 rounded border px-1 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-chrome)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {TOOL_META.filter((item) =>
+                    item.id === 'select-rect' ||
+                    item.id === 'select-lasso' ||
+                    item.id === 'eyedropper',
+                  ).map((item) => {
+                    const Icon = item.icon;
+                    const active = toolSettings.tool === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangeToolSettings((prev) => ({ ...prev, tool: item.id }))}
+                        className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-chrome)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </section>
 
-            <div className="border-t border-[var(--border-subtle)]" />
-
-            {/* Stroke Parameters */}
-            {toolSettings.tool !== 'hand' ? (
-              <section aria-labelledby="stroke-params-heading" className="space-y-2.5">
-                <h3 id="stroke-params-heading" className="text-xs font-semibold text-[var(--text-primary)]">
-                  Stroke Parameters
-                </h3>
-
-                {/* Brush Size */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[var(--text-secondary)]">Size</span>
-                    <span className="font-studio-mono text-[var(--text-primary)]">
-                      {toolSettings.size} px
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="range"
-                      aria-label="Brush size slider"
-                      min={MIN_BRUSH_SIZE}
-                      max={MAX_BRUSH_SIZE}
-                      step={1}
-                      value={toolSettings.size}
-                      onChange={(event) =>
-                        onChangeToolSettings((prev) => ({
-                          ...prev,
-                          size: clampBrushSize(Number(event.target.value)),
-                        }))
-                      }
-                      className="flex-1 accent-[var(--accent)]"
-                    />
-                    <input
-                      type="number"
-                      aria-label="Brush size pixels"
-                      min={MIN_BRUSH_SIZE}
-                      max={MAX_BRUSH_SIZE}
-                      value={toolSettings.size}
-                      onChange={(event) => {
-                        const val = parseInt(event.target.value, 10);
-                        if (Number.isFinite(val)) {
-                          onChangeToolSettings((prev) => ({
-                            ...prev,
-                            size: clampBrushSize(val),
-                          }));
-                        }
-                      }}
-                      className="w-14 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-1.5 py-1 text-right font-studio-mono text-xs text-[var(--text-primary)]"
-                    />
-                  </div>
-                </div>
-
-                {/* Stroke Opacity */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[var(--text-secondary)]">Opacity</span>
-                    <span className="font-studio-mono text-[var(--text-primary)]">
-                      {Math.round(toolSettings.opacity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Stroke opacity"
-                    min={5}
-                    max={100}
-                    step={5}
-                    value={Math.round(toolSettings.opacity * 100)}
-                    onChange={(event) =>
-                      onChangeToolSettings((prev) => ({
-                        ...prev,
-                        opacity: Number(event.target.value) / 100,
-                      }))
-                    }
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-
-                {/* Stroke Smoothing */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[var(--text-secondary)]">Stabilizer Smoothing</span>
-                    <span className="font-studio-mono text-[var(--text-primary)]">
-                      {Math.round(toolSettings.smoothing * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Stroke stabilizer smoothing"
-                    min={0}
-                    max={85}
-                    step={5}
-                    value={Math.round(toolSettings.smoothing * 100)}
-                    onChange={(event) =>
-                      onChangeToolSettings((prev) => ({
-                        ...prev,
-                        smoothing: Number(event.target.value) / 100,
-                      }))
-                    }
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-
-                {/* Pen Pressure Sensitivity */}
-                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-                  <input
-                    type="checkbox"
-                    checked={toolSettings.pressureSensitivity}
-                    onChange={(event) =>
-                      onChangeToolSettings((prev) => ({
-                        ...prev,
-                        pressureSensitivity: event.target.checked,
-                      }))
-                    }
-                    className="h-3.5 w-3.5 accent-[var(--accent)]"
-                  />
-                  <span>Stylus pressure sensitivity</span>
-                </label>
-              </section>
-            ) : (
-              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Drag on the canvas to pan the viewport. Hold <span className="font-studio-mono">Space</span>{' '}
-                while using any drawing tool to pan temporarily.
-              </p>
-            )}
-
-            {/* Ink Color & Swatches */}
-            {toolSettings.tool !== 'eraser' && toolSettings.tool !== 'hand' && (
+            {/* Selection & Transform Controls (Phase 11) */}
+            {isSelectionContext && (
               <>
                 <div className="border-t border-[var(--border-subtle)]" />
-                <section aria-labelledby="ink-color-heading" className="space-y-2">
-                  <h3 id="ink-color-heading" className="text-xs font-semibold text-[var(--text-primary)]">
-                    Ink Color
-                  </h3>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      aria-label="Ink color picker"
-                      value={toolSettings.color}
-                      onChange={(event) => {
-                        const color = event.target.value.toUpperCase();
-                        if (isValidHexColor(color)) {
-                          onChangeToolSettings((prev) => ({ ...prev, color }));
-                        }
-                      }}
-                      className="h-7 w-9 cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5"
-                    />
-                    <input
-                      type="text"
-                      aria-label="Ink hex color"
-                      value={inkHexDraft}
-                      maxLength={7}
-                      onChange={(event) => {
-                        const next = event.target.value.toUpperCase();
-                        setInkHexDraft(next);
-                        if (isValidHexColor(next)) {
-                          onChangeToolSettings((prev) => ({ ...prev, color: next }));
-                        }
-                      }}
-                      onBlur={() => setInkHexDraft(toolSettings.color)}
-                      className={`${inputClass} font-studio-mono`}
-                    />
+                <section aria-labelledby="selection-actions-heading" className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3
+                      id="selection-actions-heading"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Selection & Transform
+                    </h3>
+                    {selection && (
+                      <span className="font-studio-mono text-[10px] text-[var(--text-muted)]">
+                        {selection.bounds.width}×{selection.bounds.height}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-8 gap-1.5" role="group" aria-label="Studio ink swatches">
-                    {STUDIO_INK_SWATCHES.map((hex) => {
-                      const selected = toolSettings.color.toUpperCase() === hex;
-                      return (
+                  {transform ? (
+                    <div className="space-y-2">
+                      <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] font-studio-mono">
+                        <div className="flex justify-between">
+                          <dt className="text-[var(--text-secondary)]">ΔX</dt>
+                          <dd>{Math.round(transform.offsetX)}px</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-[var(--text-secondary)]">ΔY</dt>
+                          <dd>{Math.round(transform.offsetY)}px</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-[var(--text-secondary)]">Scale</dt>
+                          <dd>{Math.round(transform.scaleX * 100)}%</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-[var(--text-secondary)]">Rot</dt>
+                          <dd>{Math.round(transform.rotationDeg)}°</dd>
+                        </div>
+                      </dl>
+
+                      <div className="grid grid-cols-2 gap-1.5">
                         <button
-                          key={hex}
                           type="button"
-                          aria-label={`Select ink color ${hex}`}
-                          title={hex}
-                          onClick={() => onChangeToolSettings((prev) => ({ ...prev, color: hex }))}
-                          style={{ backgroundColor: hex }}
-                          className={`h-6 w-full rounded-xs border transition-transform ${
-                            selected
-                              ? 'scale-105 border-[var(--accent)] ring-1 ring-[var(--accent)]'
-                              : 'border-[var(--border-strong)] hover:scale-105'
+                          onClick={() => onFlipTransform('x')}
+                          className="inline-flex items-center justify-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2 py-1 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                        >
+                          <FlipHorizontal2 className="h-3 w-3" aria-hidden="true" />
+                          <span>Flip H</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onFlipTransform('y')}
+                          className="inline-flex items-center justify-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2 py-1 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                        >
+                          <FlipVertical2 className="h-3 w-3" aria-hidden="true" />
+                          <span>Flip V</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="commit-transform-btn"
+                          onClick={onCommitTransform}
+                          className="inline-flex items-center justify-center gap-1 rounded bg-[var(--accent)] px-2 py-1.5 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-hover)]"
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Apply</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onCancelTransform}
+                          className="inline-flex items-center justify-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-chrome)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Cancel</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!selection || activeLayer?.locked}
+                        data-testid="start-transform-btn"
+                        onClick={onStartTransform}
+                        className="inline-flex items-center justify-center gap-1 rounded bg-[var(--accent)] px-2 py-1.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:opacity-35"
+                      >
+                        <Move className="h-3 w-3" aria-hidden="true" />
+                        <span>Transform</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onSelectAll}
+                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2 py-1.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                      >
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selection || activeLayer?.locked}
+                        onClick={onDeleteSelectionPixels}
+                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2 py-1.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--status-err)] disabled:opacity-35"
+                      >
+                        Delete Pixels
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selection}
+                        onClick={onDeselect}
+                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2 py-1.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                      >
+                        Deselect
+                      </button>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+
+            {/* Phase 13 Advanced Brush Engine & Presets */}
+            {isDrawableTool && (
+              <>
+                <div className="border-t border-[var(--border-subtle)]" />
+
+                {/* Live Smooth Curve Stroke Preview */}
+                <section aria-labelledby="brush-preview-heading" className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h3
+                      id="brush-preview-heading"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Stroke Curve Preview
+                    </h3>
+                    <span className="font-studio-mono text-[10px] text-[var(--text-muted)]">
+                      {toolSettings.size}px · {Math.round(toolSettings.hardness * 100)}% hard
+                    </span>
+                  </div>
+                  <div className="overflow-hidden rounded border border-[var(--border-subtle)] bg-[#F7F7F5]">
+                    <canvas
+                      ref={previewCanvasRef}
+                      width={240}
+                      height={54}
+                      data-testid="brush-preview-canvas"
+                      aria-label="Live smooth curve preview of active brush settings"
+                      className="block h-[54px] w-full"
+                    />
+                  </div>
+                </section>
+
+                {/* Brush Presets */}
+                <section aria-labelledby="brush-presets-heading" className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h3
+                      id="brush-presets-heading"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Brush Presets
+                    </h3>
+                    <button
+                      type="button"
+                      data-testid="save-brush-preset-btn"
+                      onClick={() => {
+                        setSavingPreset((prev) => !prev);
+                        setPresetNameDraft('');
+                      }}
+                      className="inline-flex h-5 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-1.5 text-[10px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
+                    >
+                      <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+                      <span>Save</span>
+                    </button>
+                  </div>
+
+                  {savingPreset && (
+                    <form
+                      className="flex items-center gap-1"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (presetNameDraft.trim()) {
+                          onSaveCustomBrushPreset(presetNameDraft.trim());
+                          setPresetNameDraft('');
+                          setSavingPreset(false);
+                        }
+                      }}
+                    >
+                      <input
+                        type="text"
+                        aria-label="Custom brush preset name"
+                        data-testid="brush-preset-name-input"
+                        maxLength={MAX_PRESET_NAME_LEN}
+                        placeholder="Preset name…"
+                        value={presetNameDraft}
+                        onChange={(event) => setPresetNameDraft(event.target.value)}
+                        autoFocus
+                        className="min-w-0 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-input)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="confirm-brush-preset-btn"
+                        aria-label="Save custom brush preset"
+                        className="flex h-7 w-7 items-center justify-center rounded bg-[var(--accent)] text-[var(--accent-text)]"
+                      >
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1" role="group" aria-label="Brush presets">
+                    {brushPresets.map((preset) => {
+                      const active = toolSettings.activePresetId === preset.id;
+                      return (
+                        <div
+                          key={preset.id}
+                          className={`group flex items-center justify-between rounded border px-2 py-1 text-[11px] transition-colors ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--text-primary)] font-medium'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-chrome)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                           }`}
-                        />
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onApplyBrushPreset(preset)}
+                            className="min-w-0 flex-1 truncate text-left"
+                            title={`${preset.name} (${preset.size}px, ${Math.round(preset.hardness * 100)}% hardness)`}
+                          >
+                            {preset.name}
+                          </button>
+                          {!preset.builtIn && (
+                            <button
+                              type="button"
+                              aria-label={`Delete preset ${preset.name}`}
+                              onClick={() => onDeleteCustomBrushPreset(preset.id)}
+                              className="ml-1 text-[var(--text-muted)] hover:text-[var(--status-err)]"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
                 </section>
+
+                <div className="border-t border-[var(--border-subtle)]" />
+
+                {/* Parametric Brush Controls */}
+                <section aria-labelledby="stroke-params-heading" className="space-y-2.5">
+                  <h3 id="stroke-params-heading" className="text-xs font-semibold text-[var(--text-primary)]">
+                    Brush Dynamics
+                  </h3>
+
+                  {/* Brush Size */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Size</span>
+                      <span className="font-studio-mono text-[var(--text-primary)]">
+                        {toolSettings.size} px
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        aria-label="Brush size slider"
+                        min={MIN_BRUSH_SIZE}
+                        max={MAX_BRUSH_SIZE}
+                        step={1}
+                        value={toolSettings.size}
+                        onChange={(event) =>
+                          onChangeToolSettings((prev) => ({
+                            ...prev,
+                            size: clampBrushSize(Number(event.target.value)),
+                          }))
+                        }
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                      <input
+                        type="number"
+                        aria-label="Brush size pixels"
+                        min={MIN_BRUSH_SIZE}
+                        max={MAX_BRUSH_SIZE}
+                        value={toolSettings.size}
+                        onChange={(event) => {
+                          const val = parseInt(event.target.value, 10);
+                          if (Number.isFinite(val)) {
+                            onChangeToolSettings((prev) => ({
+                              ...prev,
+                              size: clampBrushSize(val),
+                            }));
+                          }
+                        }}
+                        className="w-14 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-1.5 py-1 text-right font-studio-mono text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Stroke Opacity */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Opacity</span>
+                      <span className="font-studio-mono text-[var(--text-primary)]">
+                        {Math.round(toolSettings.opacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Stroke opacity"
+                      min={5}
+                      max={100}
+                      step={5}
+                      value={Math.round(toolSettings.opacity * 100)}
+                      onChange={(event) =>
+                        onChangeToolSettings((prev) => ({
+                          ...prev,
+                          opacity: Number(event.target.value) / 100,
+                        }))
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </div>
+
+                  {/* Hardness / Feathering */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Hardness</span>
+                      <span className="font-studio-mono text-[var(--text-primary)]">
+                        {Math.round(toolSettings.hardness * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Brush hardness"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(toolSettings.hardness * 100)}
+                      onChange={(event) =>
+                        onChangeToolSettings((prev) => ({
+                          ...prev,
+                          hardness: clampHardness(Number(event.target.value) / 100),
+                        }))
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </div>
+
+                  {/* Dab Spacing */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Spacing</span>
+                      <span className="font-studio-mono text-[var(--text-primary)]">
+                        {Math.round(toolSettings.spacing * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Brush dab spacing"
+                      min={5}
+                      max={100}
+                      step={5}
+                      value={Math.round(toolSettings.spacing * 100)}
+                      onChange={(event) =>
+                        onChangeToolSettings((prev) => ({
+                          ...prev,
+                          spacing: clampSpacing(Number(event.target.value) / 100),
+                        }))
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </div>
+
+                  {/* Stabilizer Smoothing */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Curve Stabilizer</span>
+                      <span className="font-studio-mono text-[var(--text-primary)]">
+                        {Math.round(toolSettings.smoothing * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Stroke stabilizer smoothing"
+                      min={0}
+                      max={85}
+                      step={5}
+                      value={Math.round(toolSettings.smoothing * 100)}
+                      onChange={(event) =>
+                        onChangeToolSettings((prev) => ({
+                          ...prev,
+                          smoothing: Number(event.target.value) / 100,
+                        }))
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </div>
+
+                  {/* Pressure Curve & Dynamics */}
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={toolSettings.pressureSensitivity}
+                      onChange={(event) =>
+                        onChangeToolSettings((prev) => ({
+                          ...prev,
+                          pressureSensitivity: event.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 accent-[var(--accent)]"
+                    />
+                    <span>Stylus pressure dynamics</span>
+                  </label>
+
+                  {toolSettings.pressureSensitivity && (
+                    <div className="space-y-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] p-2">
+                      <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
+                        <span>Pressure Curve</span>
+                        <div className="flex items-center gap-0.5">
+                          {PRESSURE_CURVES.map((curve) => (
+                            <button
+                              key={curve.id}
+                              type="button"
+                              onClick={() =>
+                                onChangeToolSettings((prev) => ({
+                                  ...prev,
+                                  pressureCurve: curve.id,
+                                }))
+                              }
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                toolSettings.pressureCurve === curve.id
+                                  ? 'bg-[var(--accent)] text-[var(--accent-text)]'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                              }`}
+                            >
+                              {curve.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="text-[var(--text-secondary)]">Size Dynamics</span>
+                          <span className="font-studio-mono text-[var(--text-primary)]">
+                            {Math.round(toolSettings.sizeDynamics * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Pressure size dynamics"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={Math.round(toolSettings.sizeDynamics * 100)}
+                          onChange={(event) =>
+                            onChangeToolSettings((prev) => ({
+                              ...prev,
+                              sizeDynamics: Number(event.target.value) / 100,
+                            }))
+                          }
+                          className="w-full accent-[var(--accent)]"
+                        />
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="text-[var(--text-secondary)]">Opacity Dynamics</span>
+                          <span className="font-studio-mono text-[var(--text-primary)]">
+                            {Math.round(toolSettings.opacityDynamics * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Pressure opacity dynamics"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={Math.round(toolSettings.opacityDynamics * 100)}
+                          onChange={(event) =>
+                            onChangeToolSettings((prev) => ({
+                              ...prev,
+                              opacityDynamics: Number(event.target.value) / 100,
+                            }))
+                          }
+                          className="w-full accent-[var(--accent)]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </section>
               </>
+            )}
+
+            {toolSettings.tool === 'hand' && (
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                Drag anywhere on the canvas to pan the viewport. You can also middle-mouse drag or
+                hold <span className="font-studio-mono">Alt+Drag</span> while using any tool.
+              </p>
+            )}
+
+            {toolSettings.tool === 'eyedropper' && (
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                Click any pixel on the canvas stage to sample its composited colour directly into
+                the foreground ink slot and recent colour history.
+              </p>
             )}
 
             <div className="border-t border-[var(--border-subtle)]" />
@@ -408,7 +844,7 @@ export function RightInspectorPanel({
               <dl className="space-y-1 text-[11px]">
                 <div className="flex items-center justify-between">
                   <dt className="text-[var(--text-secondary)]">Layer</dt>
-                  <dd className="truncate max-w-[150px] font-medium text-[var(--text-primary)]">
+                  <dd className="max-w-[150px] truncate font-medium text-[var(--text-primary)]">
                     {activeLayer?.name ?? 'None'}
                   </dd>
                 </div>
@@ -426,12 +862,6 @@ export function RightInspectorPanel({
                       : 'Empty frame'}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between">
-                  <dt className="text-[var(--text-secondary)]">Artwork</dt>
-                  <dd className="text-[var(--text-primary)]">
-                    {activeCel?.imageDataUrl ? 'Raster painted' : 'Blank'}
-                  </dd>
-                </div>
               </dl>
 
               <button
@@ -445,7 +875,26 @@ export function RightInspectorPanel({
               </button>
             </section>
           </>
-        ) : (
+        )}
+
+        {activeTab === 'color' && (
+          <ColorStudioTab
+            color={toolSettings.color}
+            secondaryColor={toolSettings.secondaryColor}
+            colorStudio={colorStudio}
+            onChangeColor={onChangeColor}
+            onSwapColors={onSwapColors}
+            onResetColors={onResetColors}
+            onSelectPalette={onSelectPalette}
+            onCreatePalette={onCreatePalette}
+            onRenamePalette={onRenamePalette}
+            onDeletePalette={onDeletePalette}
+            onAddColorToPalette={onAddColorToPalette}
+            onRemoveColorFromPalette={onRemoveColorFromPalette}
+          />
+        )}
+
+        {activeTab === 'document' && (
           <>
             <section aria-labelledby="meta-section-title" className="space-y-3">
               <h3 id="meta-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
@@ -692,7 +1141,7 @@ export function RightInspectorPanel({
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-[var(--text-secondary)]">Document ID</dt>
                   <dd
-                    className="truncate max-w-[155px] font-studio-mono text-[var(--text-muted)]"
+                    className="max-w-[155px] truncate font-studio-mono text-[var(--text-muted)]"
                     title={project.id}
                   >
                     {project.id}

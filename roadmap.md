@@ -12,21 +12,19 @@
 |---|---|---|
 | Initial (Batch 1) | Phases 1–3 | Implemented (AI Studio verified; Windows CI pending push) |
 | Batch 2 (Authorized 5-Phase Batch) | Phases 4–8 | Implemented (AI Studio verified; Windows CI pending push) |
-| Next Batch (Pending Approval) | Phases 9–10 | Not started |
-| Batch 5 | Phases 10–11 | Not started |
-| Batch 6 | Phases 12–13 | Not started |
-| Batch 7 | Phases 14–15 | Not started |
-| Batch 8 | Phases 16–17 | Not started |
-| Batch 9 | Phases 18–19 | Not started |
-| Batch 10 | Phases 20–21 | Not started |
-| Batch 11 | Phases 22–23 | Not started |
-| Batch 12 | Phases 24–25 | Not started |
-| Batch 13 | Phases 26–27 | Not started |
-| Batch 14 | Phases 28–29 | Not started |
-| Batch 15 | Phases 30–31 | Not started |
-| Batch 16 | Phases 32–33 | Not started |
-| Batch 17 | Phases 34–35 | Not started |
-| Final (Batch 18) | Phases 36–37 | Not started |
+| Batch 3 (Windows CI Fix + Phases 9–13) | Phases 9–13 | Implemented (AI Studio verified; Windows CI pending push) |
+| Next Batch (Pending Approval) | Phases 14–15 | Not started |
+| Batch 5 | Phases 16–17 | Not started |
+| Batch 6 | Phases 18–19 | Not started |
+| Batch 7 | Phases 20–21 | Not started |
+| Batch 8 | Phases 22–23 | Not started |
+| Batch 9 | Phases 24–25 | Not started |
+| Batch 10 | Phases 26–27 | Not started |
+| Batch 11 | Phases 28–29 | Not started |
+| Batch 12 | Phases 30–31 | Not started |
+| Batch 13 | Phases 32–33 | Not started |
+| Batch 14 | Phases 34–35 | Not started |
+| Final (Batch 15) | Phases 36–37 | Not started |
 
 ---
 
@@ -117,43 +115,43 @@
 - **Acceptance Criteria:** Distinct frames maintain independent artwork; editing one frame never clobbers unrelated frames; frames persist cleanly.
 
 ## PHASE 9 — Professional Timeline Interface
-- **Status:** Not started
+- **Status:** Verified (Drag-to-scrub playhead on frame ruler, Shift-click frame range selection with range badge, smart flip-up right-click cel context menu including range clear/delete, synchronized layer/grid vertical scroll, timeline zoom, and timeline shortcuts `Home`/`End`/`Shift+F5` verified in AI Studio)
 - **Dependencies:** Phase 8
 - **Purpose:** Full interactive animation timeline synchronized with layers, frames, and cels.
 - **Tasks:** Frame numbering ruler, layer tracks, cel cells, playhead scrub, horizontal/vertical scrolling, zoom, single/range frame selection, insert/delete/duplicate frames, context menus, timeline shortcuts.
-- **Deliverables:** Interactive timeline panel bound directly to the document model.
+- **Deliverables:** Range frame operations (`src/utils/frameOps.ts`), interactive timeline panel (`src/components/TimelineFrameworkPanel.tsx`), shortcut bindings (`src/utils/shortcuts.ts`), and unit tests (`src/utils/frameOps.test.ts`).
 - **Acceptance Criteria:** Timeline mirrors and mutates real document animation data; selection stays synced with canvas.
 
 ## PHASE 10 — Onion Skinning and Playback
-- **Status:** Not started
+- **Status:** Verified (Configurable tinted previous/next onion skinning 0–3 frames with deterministic opacity falloff, active-layer-only toggle, `O` shortcut + popover; `requestAnimationFrame` delta-accumulator FPS playback engine with Play/Pause `Space`, Stop, Loop, range-bounded loop, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 9
 - **Purpose:** Real neighbouring-frame onion skinning and accurate FPS playback engine.
 - **Tasks:** Previous/next onion skin tints, opacity falloff, configurable frame range, toggle controls, play/pause/stop/loop, accurate FPS scheduler, frame stepping.
-- **Deliverables:** Onion skin compositor and non-blocking playback controller.
+- **Deliverables:** Onion skin engine (`src/utils/onionSkin.ts`), playback clock engine (`src/utils/playback.ts`), Canvas 2D onion compositor (`src/components/CanvasStage.tsx`), Playback menu & transport controls (`src/components/TimelineFrameworkPanel.tsx`, `src/components/MenuBar.tsx`), and unit tests (`src/utils/onionSkin.test.ts`, `src/utils/playback.test.ts`).
 - **Acceptance Criteria:** Onion skin renders actual adjacent frames; playback obeys project FPS without freezing UI.
 
 ## PHASE 11 — Selection and Transform Tools
-- **Status:** Not started
+- **Status:** Verified (Rectangular Marquee `M`, Freehand Lasso `L`, animated marching-ants boundary, interactive floating Transform mode `Ctrl+T` with Move, 8 Scale handles, Rotate handle, Flip H/V, Commit `Enter` / Cancel `Esc`, Delete Selected Pixels `Delete`, Select All `Ctrl+A`, Deselect `Ctrl+D`, full Undo/Redo, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 6, Phase 7
 - **Purpose:** Pixel selection and geometric transformation (move, scale, rotate, flip) with handles and undo support.
 - **Tasks:** Rectangular and freehand lasso selection, marching ants boundary, move/scale/rotate/flip transforms, transform handles, commit/cancel, undo/redo.
-- **Deliverables:** Selection buffer and interactive transform gizmo.
+- **Deliverables:** Selection & transform math/pixel engine (`src/utils/selectionOps.ts`), interactive Canvas 2D selection overlay & transform gizmo (`src/components/CanvasStage.tsx`), Tool Inspector transform actions (`src/components/RightInspectorPanel.tsx`), and unit tests (`src/utils/selectionOps.test.ts`).
 - **Acceptance Criteria:** Transforms alter real pixel buffers cleanly and reverse cleanly on undo.
 
 ## PHASE 12 — Colour System and Palettes
-- **Status:** Not started
+- **Status:** Verified (Interactive 2D HSV Saturation/Value picker canvas, Hue spectrum bar, synced HEX/RGB/HSV inputs, Foreground/Background dual swatches with Swap `X` & Reset `D`, Recent Colours history, validated persisted Custom Palettes CRUD, pixel-accurate Canvas Eyedropper `I`, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 6
 - **Purpose:** Complete artist color management with HSV/RGB/Hex picker, swatches, persisted palettes, recent colors, and canvas eyedropper.
 - **Tasks:** FG/BG color slots, Hex/RGB/HSV inputs, custom palette CRUD, palette persistence, recent color history, pixel-accurate eyedropper, alpha handling.
-- **Deliverables:** Color studio panel and palette persistence.
+- **Deliverables:** Color space & palette persistence engine (`src/utils/colorSystem.ts`), Color Studio tab (`src/components/ColorStudioTab.tsx`), FG/BG dual swatches in `src/components/ToolRail.tsx`, pixel-accurate Eyedropper in `src/components/CanvasStage.tsx`, and unit tests (`src/utils/colorSystem.test.ts`).
 - **Acceptance Criteria:** Colors synchronize across tools; palettes persist; eyedropper samples actual rendered canvas pixels.
 
 ## PHASE 13 — Advanced Brush Engine
-- **Status:** Not started
+- **Status:** Verified ($C^1$-continuous midpoint quadratic Bézier curve rendering, true-color radial Hardness/feathering `0–100%`, Dab Spacing `5–100%`, Stabilizer Smoothing, Pressure Curves `Soft`/`Linear`/`Firm`, Size & Opacity dynamics, 6 built-in + persisted custom Brush Presets, live Smooth Curve Stroke Preview canvas, and unit/E2E/visual curve tests verified in AI Studio)
 - **Dependencies:** Phase 6, Phase 12
 - **Purpose:** Customizable brush presets with hardness, spacing, smoothing, and pressure/velocity dynamics.
 - **Tasks:** Hardness/feathering, dab spacing, stabilizer smoothing, size/opacity dynamics, pressure curves, preset manager, live stroke preview, preset persistence.
-- **Deliverables:** Parametric brush engine and preset library.
+- **Deliverables:** Advanced quadratic Bézier brush engine & preset store (`src/utils/drawingEngine.ts`), live stroke preview & preset manager in `src/components/RightInspectorPanel.tsx`, smooth curve accumulator in `src/components/CanvasStage.tsx`, and unit tests (`src/utils/drawingEngine.test.ts`).
 - **Acceptance Criteria:** Parameters visibly govern brush output; presets persist; non-stylus mice work gracefully.
 
 ## PHASE 14 — Fill and Geometric Shape Tools

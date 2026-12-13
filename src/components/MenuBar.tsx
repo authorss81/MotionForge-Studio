@@ -24,6 +24,11 @@ interface MenuBarProps {
   canDeleteLayer: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  hasSelection: boolean;
+  isTransforming: boolean;
+  isPlaying: boolean;
+  loopPlayback: boolean;
+  onionSkinEnabled: boolean;
   layout: WorkspaceLayoutPreferences;
   theme: ThemePreference;
   onOpenProjectLibrary: () => void;
@@ -34,9 +39,17 @@ interface MenuBarProps {
   onCloseProject: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onSelectAll: () => void;
+  onDeselect: () => void;
+  onStartTransform: () => void;
+  onDeleteSelectionPixels: () => void;
   onAddLayer: () => void;
   onDuplicateLayer: () => void;
   onDeleteLayer: () => void;
+  onTogglePlay: () => void;
+  onStopPlayback: () => void;
+  onToggleLoop: () => void;
+  onToggleOnionSkin: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFitView: () => void;
@@ -150,6 +163,35 @@ export function MenuBar(props: MenuBarProps) {
           dividerAfter: true,
         },
         {
+          id: 'selectAll',
+          label: 'Select All Canvas',
+          shortcut: 'Ctrl+A',
+          disabled: !props.hasProject,
+          onSelect: props.onSelectAll,
+        },
+        {
+          id: 'deselect',
+          label: 'Deselect',
+          shortcut: 'Ctrl+D',
+          disabled: !props.hasProject || !props.hasSelection,
+          onSelect: props.onDeselect,
+        },
+        {
+          id: 'transform',
+          label: 'Transform Selection',
+          shortcut: 'Ctrl+T',
+          disabled: !props.hasProject || !props.hasSelection || props.isTransforming,
+          onSelect: props.onStartTransform,
+        },
+        {
+          id: 'deleteSel',
+          label: 'Delete Selected Pixels',
+          shortcut: 'Del',
+          disabled: !props.hasProject || !props.hasSelection,
+          onSelect: props.onDeleteSelectionPixels,
+          dividerAfter: true,
+        },
+        {
           id: 'prefs',
           label: 'Preferences…',
           shortcut: 'Ctrl+,',
@@ -179,6 +221,41 @@ export function MenuBar(props: MenuBarProps) {
           label: 'Delete Active Layer',
           disabled: !props.hasProject || !props.canDeleteLayer,
           onSelect: props.onDeleteLayer,
+        },
+      ],
+    },
+    {
+      id: 'playback',
+      label: 'Playback',
+      items: [
+        {
+          id: 'playPause',
+          label: props.isPlaying ? 'Pause Playback' : 'Play Animation',
+          shortcut: 'Space',
+          disabled: !props.hasProject,
+          onSelect: props.onTogglePlay,
+        },
+        {
+          id: 'stopPlay',
+          label: 'Stop and Return to Start',
+          disabled: !props.hasProject,
+          onSelect: props.onStopPlayback,
+          dividerAfter: true,
+        },
+        {
+          id: 'loopPlay',
+          label: 'Loop Playback',
+          disabled: !props.hasProject,
+          checked: props.loopPlayback,
+          onSelect: props.onToggleLoop,
+        },
+        {
+          id: 'onionSkin',
+          label: 'Onion Skinning',
+          shortcut: 'O',
+          disabled: !props.hasProject,
+          checked: props.onionSkinEnabled,
+          onSelect: props.onToggleOnionSkin,
         },
       ],
     },
@@ -295,8 +372,8 @@ export function MenuBar(props: MenuBarProps) {
       ref={barRef}
       className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 select-none"
     >
-      <div className="flex items-center gap-4 min-w-0">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="flex min-w-0 items-center gap-4">
+        <div className="flex shrink-0 items-center gap-2">
           <svg
             width="16"
             height="16"
@@ -326,7 +403,7 @@ export function MenuBar(props: MenuBarProps) {
             />
             <path d="M12 17L14.5 19.5L12 22L9.5 19.5L12 17Z" fill="var(--playhead)" />
           </svg>
-          <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0">
+          <span className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-tight text-[var(--text-primary)]">
             MotionForge Studio
           </span>
         </div>
@@ -346,7 +423,7 @@ export function MenuBar(props: MenuBarProps) {
                       setOpenMenuId(menu.id);
                     }
                   }}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                     isOpen
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -359,7 +436,7 @@ export function MenuBar(props: MenuBarProps) {
                   <div
                     role="menu"
                     aria-label={`${menu.label} menu`}
-                    className="absolute left-0 top-full z-40 mt-1 min-w-[235px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1 shadow-xl"
+                    className="absolute top-full left-0 z-40 mt-1 min-w-[240px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1 shadow-xl"
                   >
                     {menu.items.map((item) => (
                       <div key={item.id}>
@@ -398,11 +475,11 @@ export function MenuBar(props: MenuBarProps) {
         </nav>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={props.onNewProject}
-          className="rounded bg-[var(--accent)] px-3 py-1 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
+          className="shrink-0 whitespace-nowrap rounded bg-[var(--accent)] px-3 py-1 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)]"
         >
           New Project
         </button>

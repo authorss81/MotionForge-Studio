@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clearCelImage,
+  clearCelsInRange,
   createBlankCelAtFrame,
   deleteCelAtFrame,
+  deleteCelsInRange,
   duplicateCelAtFrame,
   getCelAtFrame,
+  jumpToFrame,
+  normalizeFrameRange,
   setCelDuration,
   stepFrame,
   updateCelImage,
@@ -95,4 +99,31 @@ test('rejects non-PNG data URLs and clamps frame stepping within bounds', () => 
 
   const steppedForward = stepFrame(doc, 999);
   assert.equal(steppedForward.timeline.currentFrame, 12);
+});
+
+test('supports Phase 9 frame range selection, jumping, range clear, and range delete', () => {
+  let doc = makeDoc();
+  const layerId = getActiveLayer(doc)!.id;
+
+  assert.deepEqual(normalizeFrameRange(8, 3, 12), { start: 3, end: 8 });
+  assert.equal(jumpToFrame(doc, 9).timeline.currentFrame, 9);
+  assert.equal(jumpToFrame(doc, 999).timeline.currentFrame, 12);
+
+  doc = updateCelImage(doc, layerId, 1, SAMPLE_PNG_A);
+  doc = updateCelImage(doc, layerId, 3, SAMPLE_PNG_B);
+  doc = updateCelImage(doc, layerId, 5, SAMPLE_PNG_A);
+
+  // Clear frames 2..4 only clears cel at frame 3
+  doc = clearCelsInRange(doc, layerId, 2, 4);
+  let layer = getActiveScene(doc).layers[0]!;
+  assert.equal(getCelAtFrame(layer, 1)?.imageDataUrl, SAMPLE_PNG_A);
+  assert.equal(getCelAtFrame(layer, 3)?.imageDataUrl, null);
+  assert.equal(getCelAtFrame(layer, 5)?.imageDataUrl, SAMPLE_PNG_A);
+
+  // Delete frames 3..5 removes cels at 3 and 5 while keeping frame 1
+  doc = deleteCelsInRange(doc, layerId, 3, 5);
+  layer = getActiveScene(doc).layers[0]!;
+  assert.equal(getCelAtFrame(layer, 1)?.imageDataUrl, SAMPLE_PNG_A);
+  assert.equal(getCelAtFrame(layer, 3), null);
+  assert.equal(getCelAtFrame(layer, 5), null);
 });
