@@ -112,18 +112,18 @@ pub fn atomic_write_bytes(target_path: &Path, bytes: &[u8]) -> Result<(), AppErr
     })();
 
     if let Err(err) = write_result {
-        let _ = fs::remove_file(&temp_path);
+        let _ = fs::remove_file(temp_path);
         return Err(err);
     }
 
     // Preserve a backup copy of the previous saved version before replacing.
     if target_path.exists() {
         let backup_path = parent.join(format!("{file_name}.bak"));
-        let _ = fs::copy(target_path, &backup_path);
+        let _ = fs::copy(target_path, backup_path);
     }
 
     if let Err(err) = fs::rename(&temp_path, target_path) {
-        let _ = fs::remove_file(&temp_path);
+        let _ = fs::remove_file(temp_path);
         return Err(AppError::io(format!(
             "Failed to atomically commit saved project file: {err}"
         )));

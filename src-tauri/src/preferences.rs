@@ -117,7 +117,7 @@ pub fn load_preferences_from_dir(config_dir: &Path) -> Result<AppPreferences, Ap
     if metadata.len() > MAX_PREFERENCES_BYTES {
         return Ok(AppPreferences::default());
     }
-    let content = fs::read_to_string(&path)?;
+    let content = fs::read_to_string(path)?;
     match serde_json::from_str::<AppPreferences>(&content) {
         Ok(prefs) => Ok(sanitize_preferences(prefs)),
         Err(_) => Ok(AppPreferences::default()),

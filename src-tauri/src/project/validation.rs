@@ -22,7 +22,7 @@ pub fn is_valid_hex_color(value: &str) -> bool {
     if bytes.len() != 7 || bytes[0] != b'#' {
         return false;
     }
-    bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+    bytes[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
 pub fn is_valid_png_data_url(value: &str, max_bytes: usize) -> bool {

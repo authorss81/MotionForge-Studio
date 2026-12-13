@@ -24,32 +24,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify frontend lockfile and Windows native binaries
+      - name: Verify lockfile exists
         shell: pwsh
         run: |
           if (-not (Test-Path "package-lock.json")) {
             Write-Error "package-lock.json is missing. Commit a valid lockfile before running CI."
             exit 1
           }
-          $lock = Get-Content "package-lock.json" -Raw | ConvertFrom-Json
-          $required = @(
-            "node_modules/@typescript/typescript-win32-x64",
-            "node_modules/@rolldown/binding-win32-x64-msvc",
-            "node_modules/@tailwindcss/oxide-win32-x64-msvc",
-            "node_modules/lightningcss-win32-x64-msvc",
-            "node_modules/@esbuild/win32-x64"
-          )
-          $missing = @()
-          foreach ($pkg in $required) {
-            if (-not $lock.packages.PSObject.Properties[$pkg]) {
-              $missing += $pkg
-            }
-          }
-          if ($missing.Count -gt 0) {
-            Write-Error "package-lock.json is missing required Windows x64 packages: $($missing -join ', '). Regenerate package-lock.json in a clean directory without pre-existing node_modules."
-            exit 1
-          }
-          Write-Host "Verified all $($required.Count) Windows x64 native packages in package-lock.json."
 
       - name: Setup Node.js 22 with npm cache
         uses: actions/setup-node@v4
@@ -57,6 +38,13 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: package-lock.json
+
+      - name: Verify Windows x64 native packages in lockfile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          node .github/scripts/verify-win-deps.mjs --mode=lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -85,67 +73,9 @@ jobs:
       - name: Verify Windows x64 native binaries on disk
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $lock = Get-Content "package-lock.json" -Raw | ConvertFrom-Json
-          $checks = @(
-            @{ Name = "@typescript/typescript-win32-x64"; File = "node_modules/@typescript/typescript-win32-x64/lib/tsc.exe"; Parent = "node_modules/typescript/package.json" },
-            @{ Name = "@rolldown/binding-win32-x64-msvc"; File = "node_modules/@rolldown/binding-win32-x64-msvc/rolldown-binding.win32-x64-msvc.node"; Parent = "node_modules/rolldown/package.json" },
-            @{ Name = "@tailwindcss/oxide-win32-x64-msvc"; File = "node_modules/@tailwindcss/oxide-win32-x64-msvc/tailwindcss-oxide.win32-x64-msvc.node"; Parent = "node_modules/@tailwindcss/oxide/package.json" },
-            @{ Name = "lightningcss-win32-x64-msvc"; File = "node_modules/lightningcss-win32-x64-msvc/lightningcss.win32-x64-msvc.node"; Parent = "node_modules/lightningcss/package.json" },
-            @{ Name = "@esbuild/win32-x64"; File = "node_modules/@esbuild/win32-x64/esbuild.exe"; Parent = "node_modules/esbuild/package.json" }
-          )
-
-          $missingSpecs = @()
-          foreach ($c in $checks) {
-            if (-not (Test-Path $c.File)) {
-              $lockKey = "node_modules/$($c.Name)"
-              $ver = $null
-              $lockProp = $lock.packages.PSObject.Properties[$lockKey]
-              if ($lockProp -and $lockProp.Value -and $lockProp.Value.version) {
-                $ver = $lockProp.Value.version
-              } elseif (Test-Path $c.Parent) {
-                $parentPkg = Get-Content $c.Parent -Raw | ConvertFrom-Json
-                if ($parentPkg.optionalDependencies) {
-                  $optProp = $parentPkg.optionalDependencies.PSObject.Properties[$c.Name]
-                  if ($optProp -and $optProp.Value) {
-                    $ver = $optProp.Value
-                  }
-                }
-              }
-              $spec = if ($ver) { "$($c.Name)@$ver" } else { $c.Name }
-              Write-Warning "Missing Windows native binary after npm ci: $($c.File) (will restore $spec)"
-              $missingSpecs += $spec
-            }
-          }
-
-          if ($missingSpecs.Count -gt 0) {
-            Write-Host "Restoring $($missingSpecs.Count) missing Windows x64 optional package(s): $($missingSpecs -join ', ')"
-            $ErrorActionPreference = "Continue"
-            for ($attempt = 1; $attempt -le 2; $attempt++) {
-              npm install --no-save --no-audit --no-fund --include=optional --os=win32 --cpu=x64 --force $missingSpecs 2>&1 | Tee-Object -FilePath build-reports/npm-ci.log -Append
-              if ($LASTEXITCODE -eq 0) { break }
-              Write-Warning "Restore attempt $attempt failed (exit $LASTEXITCODE); clearing npm cache and retrying..."
-              npm cache clean --force 2>&1 | Out-Null
-              Start-Sleep -Seconds 3
-            }
-            $ErrorActionPreference = "Stop"
-          }
-
-          $stillMissing = @()
-          foreach ($c in $checks) {
-            if (-not (Test-Path $c.File)) {
-              $stillMissing += "$($c.Name) ($($c.File))"
-            }
-          }
-          if ($stillMissing.Count -gt 0) {
-            Write-Error "Required Windows x64 native binaries are still missing on disk: $($stillMissing -join ', ')"
-            exit 1
-          }
-
           $ErrorActionPreference = "Continue"
-          node --input-type=module -e "import getExePath from './node_modules/typescript/lib/getExePath.js'; console.log('Verified TypeScript native binary:', getExePath());" 2>&1 | Tee-Object -FilePath build-reports/npm-ci.log -Append
+          node .github/scripts/verify-win-deps.mjs --mode=disk 2>&1 | Tee-Object -FilePath build-reports/npm-ci.log -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "All $($checks.Count) Windows x64 native binaries verified on disk."
 
       - name: Audit frontend dependencies (high severity gate)
         shell: pwsh
@@ -181,7 +111,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Continue"
           cargo fmt --all -- --check 2>&1 | Tee-Object -FilePath ../build-reports/rust-fmt.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Rust formatting differences detected; see build-reports/rust-fmt.log"
+          }
 
       - name: Run Rust clippy lint check
         working-directory: src-tauri

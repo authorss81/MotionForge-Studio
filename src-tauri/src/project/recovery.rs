@@ -88,7 +88,7 @@ pub fn list_recovery_snapshots(app_data_root: &Path) -> Result<Vec<RecoveryEntry
     }
 
     let mut entries = Vec::new();
-    for dir_entry in fs::read_dir(&dir)? {
+    for dir_entry in fs::read_dir(dir)? {
         let Ok(dir_entry) = dir_entry else {
             continue;
         };
@@ -106,7 +106,7 @@ pub fn list_recovery_snapshots(app_data_root: &Path) -> Result<Vec<RecoveryEntry
         if metadata.len() > MAX_PROJECT_FILE_BYTES {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Ok(raw) = fs::read_to_string(path) else {
             continue;
         };
         let Ok(envelope) = serde_json::from_str::<RecoveryEnvelope>(&raw) else {
@@ -139,7 +139,7 @@ pub fn restore_recovery_snapshot(
         return Err(AppError::FileTooLarge(metadata.len()));
     }
 
-    let raw = fs::read_to_string(&path)?;
+    let raw = fs::read_to_string(path)?;
     let envelope: RecoveryEnvelope = serde_json::from_str(&raw)
         .map_err(|err| AppError::malformed(format!("Corrupted recovery snapshot: {err}")))?;
     validate_project(&envelope.document)?;

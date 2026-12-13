@@ -63,7 +63,7 @@ fn read_recent_index(app_data_root: &Path) -> Result<Vec<RecentProjectEntry>, Ap
     if metadata.len() > MAX_RECENT_INDEX_BYTES {
         return Ok(Vec::new());
     }
-    let raw = fs::read_to_string(&index_path)?;
+    let raw = fs::read_to_string(index_path)?;
     match serde_json::from_str::<Vec<RecentProjectEntry>>(&raw) {
         Ok(entries) => Ok(entries),
         Err(_) => Ok(Vec::new()),
@@ -131,7 +131,7 @@ pub fn record_recent_project(
     let mut entries = read_recent_index(app_data_root)?;
     entries.retain(|item| !item.path.eq_ignore_ascii_case(&path_str));
 
-    let file_meta = fs::metadata(&validated_path).ok();
+    let file_meta = fs::metadata(validated_path).ok();
     let exists = file_meta.as_ref().is_some_and(fs::Metadata::is_file);
     let byte_size = file_meta.map_or(input.byte_size, |m| m.len());
 
@@ -252,7 +252,7 @@ mod tests {
         let renamed = rename_recent_project(dir.path(), &path_str, "Run Cycle").expect("rename");
         assert_eq!(renamed[0].name, "Run Cycle");
 
-        fs::remove_file(&proj_path).expect("delete file");
+        fs::remove_file(proj_path).expect("delete file");
         let after_delete = list_recent_projects(dir.path()).expect("list after delete");
         assert!(!after_delete[0].exists);
 
