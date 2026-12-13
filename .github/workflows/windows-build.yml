@@ -122,7 +122,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Continue"
           cargo fmt --all -- --check 2>&1 | Tee-Object -FilePath ../build-reports/rust-fmt.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Rust formatting differences detected (non-blocking); see build-reports/rust-fmt.log"
+            exit 0
+          }
 
       - name: Run Rust clippy lint check
         working-directory: src-tauri

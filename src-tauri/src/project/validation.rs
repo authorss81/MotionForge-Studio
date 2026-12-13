@@ -56,7 +56,9 @@ pub fn validate_relative_asset_path(path: &str) -> Result<(), AppError> {
         ));
     }
     if path.contains('\0') || path.chars().any(char::is_control) {
-        return Err(AppError::invalid_path("Asset path contains invalid control characters."));
+        return Err(AppError::invalid_path(
+            "Asset path contains invalid control characters.",
+        ));
     }
     if path.starts_with('/') || path.starts_with('\\') {
         return Err(AppError::invalid_path(
@@ -66,7 +68,9 @@ pub fn validate_relative_asset_path(path: &str) -> Result<(), AppError> {
     // Reject Windows drive prefixes such as C:\ or C:/
     let bytes = path.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return Err(AppError::invalid_path("Asset path must not include a drive prefix."));
+        return Err(AppError::invalid_path(
+            "Asset path must not include a drive prefix.",
+        ));
     }
     for segment in path.split(['/', '\\']) {
         if segment == ".." || segment.is_empty() {
@@ -84,7 +88,10 @@ fn validate_asset_list(
 ) -> Result<(), AppError> {
     for asset in assets {
         if !is_safe_id(&asset.id) {
-            return Err(AppError::validation(format!("Invalid asset identifier: {}", asset.id)));
+            return Err(AppError::validation(format!(
+                "Invalid asset identifier: {}",
+                asset.id
+            )));
         }
         if !seen.insert(asset.id.clone()) {
             return Err(AppError::validation(format!(
@@ -166,7 +173,10 @@ pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
             return Err(AppError::validation("Scene ID is empty or malformed."));
         }
         if !scene_ids.insert(scene.id.clone()) {
-            return Err(AppError::validation(format!("Duplicate scene ID '{}'.", scene.id)));
+            return Err(AppError::validation(format!(
+                "Duplicate scene ID '{}'.",
+                scene.id
+            )));
         }
         if scene.id == doc.active_scene_id {
             active_scene_found = true;
@@ -302,8 +312,14 @@ mod tests {
 
     #[test]
     fn validates_embedded_png_data_urls_strictly() {
-        assert!(is_valid_png_data_url("data:image/png;base64,iVBORw0KGgo=", 1024));
-        assert!(!is_valid_png_data_url("data:image/svg+xml;base64,PHN2Zz4=", 1024));
+        assert!(is_valid_png_data_url(
+            "data:image/png;base64,iVBORw0KGgo=",
+            1024
+        ));
+        assert!(!is_valid_png_data_url(
+            "data:image/svg+xml;base64,PHN2Zz4=",
+            1024
+        ));
         assert!(!is_valid_png_data_url("javascript:alert(1)", 1024));
         assert!(!is_valid_png_data_url("data:image/png;base64,", 1024));
 

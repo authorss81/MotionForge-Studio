@@ -33,7 +33,9 @@ fn recovery_dir(app_data_root: &Path) -> PathBuf {
 
 fn recovery_file_path(app_data_root: &Path, project_id: &str) -> Result<PathBuf, AppError> {
     if !is_safe_id(project_id) {
-        return Err(AppError::invalid_path("Recovery project ID contains unsupported characters."));
+        return Err(AppError::invalid_path(
+            "Recovery project ID contains unsupported characters.",
+        ));
     }
     Ok(recovery_dir(app_data_root).join(format!("{project_id}.{RECOVERY_EXT}")))
 }
@@ -206,7 +208,10 @@ mod tests {
 
         let restored = restore_recovery_snapshot(dir.path(), &doc.id).expect("restore");
         assert_eq!(restored.document.id, doc.id);
-        assert_eq!(restored.path.as_deref(), Some("C:\\Projects\\recovery_scene.mfproj"));
+        assert_eq!(
+            restored.path.as_deref(),
+            Some("C:\\Projects\\recovery_scene.mfproj")
+        );
 
         discard_recovery_snapshot(dir.path(), &doc.id).expect("discard");
         let after = list_recovery_snapshots(dir.path()).expect("list after");

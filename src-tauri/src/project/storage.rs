@@ -33,7 +33,9 @@ pub fn validate_project_file_path(raw_path: &str) -> Result<PathBuf, AppError> {
         return Err(AppError::invalid_path("Project file path cannot be empty."));
     }
     if trimmed.contains('\0') {
-        return Err(AppError::invalid_path("Project file path contains illegal null byte."));
+        return Err(AppError::invalid_path(
+            "Project file path contains illegal null byte.",
+        ));
     }
 
     let path = PathBuf::from(trimmed);

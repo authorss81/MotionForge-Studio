@@ -110,7 +110,9 @@ pub fn record_recent_project(
     input: RecordRecentProjectInput,
 ) -> Result<Vec<RecentProjectEntry>, AppError> {
     if !is_safe_id(&input.id) {
-        return Err(AppError::validation("Recent project ID is empty or malformed."));
+        return Err(AppError::validation(
+            "Recent project ID is empty or malformed.",
+        ));
     }
     let trimmed_name = input.name.trim();
     if trimmed_name.is_empty() || trimmed_name.len() > MAX_NAME_LEN {
