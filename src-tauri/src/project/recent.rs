@@ -1,11 +1,11 @@
-use chrono::Utc;
 use crate::error::AppError;
 use crate::project::storage::{
     atomic_write_bytes, open_project_file, save_project_file, validate_project_file_path,
 };
 use crate::project::validation::{
-    MAX_NAME_LEN, MAX_THUMBNAIL_DATA_BYTES, is_safe_id, is_valid_png_data_url,
+    is_safe_id, is_valid_png_data_url, MAX_NAME_LEN, MAX_THUMBNAIL_DATA_BYTES,
 };
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};

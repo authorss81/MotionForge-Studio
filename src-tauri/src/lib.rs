@@ -5,19 +5,19 @@ pub mod preferences;
 pub mod project;
 
 use error::AppError;
-use preferences::{AppPreferences, load_preferences_from_dir, save_preferences_to_dir};
+use preferences::{load_preferences_from_dir, save_preferences_to_dir, AppPreferences};
 use project::recent::{
-    RecentProjectEntry, RecordRecentProjectInput, list_recent_projects, record_recent_project,
-    remove_recent_project, rename_recent_project,
+    list_recent_projects, record_recent_project, remove_recent_project, rename_recent_project,
+    RecentProjectEntry, RecordRecentProjectInput,
 };
 use project::recovery::{
-    RecoveryEntry, discard_recovery_snapshot, list_recovery_snapshots, restore_recovery_snapshot,
-    write_recovery_snapshot,
+    discard_recovery_snapshot, list_recovery_snapshots, restore_recovery_snapshot,
+    write_recovery_snapshot, RecoveryEntry,
 };
 use project::schema::{CreateProjectInput, ProjectDocument};
 use project::storage::{
-    OpenProjectResponse, SaveProjectResponse, create_project_document, open_project_file,
-    save_project_file,
+    create_project_document, open_project_file, save_project_file, OpenProjectResponse,
+    SaveProjectResponse,
 };
 use serde::Serialize;
 use std::path::PathBuf;

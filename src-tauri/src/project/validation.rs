@@ -1,6 +1,6 @@
 use crate::error::AppError;
 use crate::project::schema::{
-    AssetReference, CURRENT_SCHEMA_VERSION, PROJECT_FORMAT_ID, ProjectDocument,
+    AssetReference, ProjectDocument, CURRENT_SCHEMA_VERSION, PROJECT_FORMAT_ID,
 };
 use std::collections::HashSet;
 
@@ -59,7 +59,9 @@ pub fn validate_relative_asset_path(path: &str) -> Result<(), AppError> {
         return Err(AppError::invalid_path("Asset path contains invalid control characters."));
     }
     if path.starts_with('/') || path.starts_with('\\') {
-        return Err(AppError::invalid_path("Asset path must be relative to the project directory."));
+        return Err(AppError::invalid_path(
+            "Asset path must be relative to the project directory.",
+        ));
     }
     // Reject Windows drive prefixes such as C:\ or C:/
     let bytes = path.as_bytes();

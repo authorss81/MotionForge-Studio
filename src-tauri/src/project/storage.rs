@@ -1,7 +1,7 @@
-use chrono::Utc;
 use crate::error::AppError;
 use crate::project::schema::{CreateProjectInput, ProjectDocument};
 use crate::project::validation::validate_project;
+use chrono::Utc;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::Write;
@@ -124,9 +124,7 @@ pub fn atomic_write_bytes(target_path: &Path, bytes: &[u8]) -> Result<(), AppErr
 
     if let Err(err) = fs::rename(&temp_path, target_path) {
         let _ = fs::remove_file(temp_path);
-        return Err(AppError::io(format!(
-            "Failed to atomically commit saved project file: {err}"
-        )));
+        return Err(AppError::io(format!("Failed to atomically commit saved project file: {err}")));
     }
 
     Ok(())
