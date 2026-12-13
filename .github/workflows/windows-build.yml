@@ -21,6 +21,10 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: Configure Git to preserve LF line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -105,6 +109,13 @@ jobs:
           npm test 2>&1 | Tee-Object -FilePath build-reports/frontend-tests.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build frontend production bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          npm run build 2>&1 | Tee-Object -FilePath build-reports/frontend-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Run Rust formatting check
         working-directory: src-tauri
         shell: pwsh
@@ -127,13 +138,6 @@ jobs:
         run: |
           $ErrorActionPreference = "Continue"
           cargo test --verbose 2>&1 | Tee-Object -FilePath ../build-reports/rust-tests.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build frontend production bundle
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Continue"
-          npm run build 2>&1 | Tee-Object -FilePath build-reports/frontend-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Tauri v2 Windows executable and installers
