@@ -1,5 +1,24 @@
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Eraser,
+  Hand,
+  Paintbrush,
+  Pencil,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type { ProjectDocument } from '../types/project';
+import {
+  MAX_BRUSH_SIZE,
+  MIN_BRUSH_SIZE,
+  STUDIO_INK_SWATCHES,
+  clampBrushSize,
+  type StudioToolId,
+  type ToolSettings,
+} from '../utils/drawingEngine';
+import { getCelAtFrame } from '../utils/frameOps';
+import { getActiveLayer } from '../utils/layerOps';
 import {
   isValidHexColor,
   MAX_CANVAS_DIM,
@@ -14,32 +33,63 @@ import {
 interface RightInspectorPanelProps {
   width: number;
   project: ProjectDocument | null;
+  toolSettings: ToolSettings;
+  onChangeToolSettings: (updater: (prev: ToolSettings) => ToolSettings) => void;
+  onClearActiveCel: () => void;
   onUpdateProject: (updater: (current: ProjectDocument) => ProjectDocument) => void;
 }
+
+const TOOL_META: readonly { id: StudioToolId; label: string; icon: typeof Paintbrush }[] = [
+  { id: 'brush', label: 'Brush', icon: Paintbrush },
+  { id: 'pencil', label: 'Pencil', icon: Pencil },
+  { id: 'eraser', label: 'Eraser', icon: Eraser },
+  { id: 'hand', label: 'Hand', icon: Hand },
+];
 
 export function RightInspectorPanel({
   width,
   project,
+  toolSettings,
+  onChangeToolSettings,
+  onClearActiveCel,
   onUpdateProject,
 }: RightInspectorPanelProps) {
+  const [activeTab, setActiveTab] = useState<'tool' | 'document'>('tool');
+  const [inkHexDraft, setInkHexDraft] = useState(toolSettings.color);
+  const [bgHexDraft, setBgHexDraft] = useState(project?.settings.backgroundColor ?? '#FFFFFF');
+  const [nameDraft, setNameDraft] = useState(project?.metadata.name ?? '');
+
+  useEffect(() => {
+    setInkHexDraft(toolSettings.color);
+  }, [toolSettings.color]);
+
+  useEffect(() => {
+    if (project) {
+      setBgHexDraft(project.settings.backgroundColor);
+      setNameDraft(project.metadata.name);
+    }
+  }, [project?.id, project?.settings.backgroundColor, project?.metadata.name]);
+
   if (!project) {
     return (
       <aside
-        aria-label="Document Inspector"
+        aria-label="Inspector Panel"
         style={{ width: `${width}px` }}
         className="flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-panel)]"
       >
         <div className="flex h-9 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3">
-          <h2 className="text-xs font-semibold text-[var(--text-primary)]">Document Inspector</h2>
+          <h2 className="text-xs font-semibold text-[var(--text-primary)]">Inspector</h2>
         </div>
         <div className="p-4 text-xs text-[var(--text-secondary)]">
-          Open or create a project to edit document metadata, canvas resolution, frame rate, and
-          background settings.
+          Open or create a project to adjust drawing tools, ink colors, canvas resolution, and
+          document metadata.
         </div>
       </aside>
     );
   }
 
+  const activeLayer = getActiveLayer(project);
+  const activeCel = activeLayer ? getCelAtFrame(activeLayer, project.timeline.currentFrame) : null;
   const validation = validateProjectDocument(project);
   const durationSeconds = (project.settings.totalFrames / Math.max(1, project.settings.fps)).toFixed(2);
   const aspectRatio = (project.settings.width / Math.max(1, project.settings.height)).toFixed(2);
@@ -90,268 +140,576 @@ export function RightInspectorPanel({
 
   return (
     <aside
-      aria-label="Document Inspector"
+      aria-label="Inspector Panel"
       style={{ width: `${width}px` }}
       className="flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-panel)]"
     >
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3">
-        <h2 className="text-xs font-semibold text-[var(--text-primary)]">Document Inspector</h2>
-        <span className="font-studio-mono text-[11px] text-[var(--text-muted)]">
-          v{project.schemaVersion}
-        </span>
+      <div
+        role="tablist"
+        aria-label="Inspector views"
+        className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'tool'}
+          onClick={() => setActiveTab('tool')}
+          className={`flex-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+            activeTab === 'tool'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          Tool
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'document'}
+          onClick={() => setActiveTab('document')}
+          className={`flex-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+            activeTab === 'document'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          Document
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-5">
-        <section aria-labelledby="meta-section-title" className="space-y-3">
-          <h3 id="meta-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
-            Project Metadata
-          </h3>
+      <div className="flex-1 overflow-y-auto p-3 space-y-3.5">
+        {activeTab === 'tool' ? (
+          <>
+            {/* Tool Picker */}
+            <section aria-labelledby="tool-select-heading" className="space-y-1.5">
+              <h3 id="tool-select-heading" className="text-xs font-semibold text-[var(--text-primary)]">
+                Active Tool
+              </h3>
+              <div className="grid grid-cols-2 gap-1.5">
+                {TOOL_META.map((item) => {
+                  const Icon = item.icon;
+                  const active = toolSettings.tool === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangeToolSettings((prev) => ({ ...prev, tool: item.id }))}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-chrome)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
 
-          <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--text-secondary)]">Project Name</span>
-            <input
-              type="text"
-              value={project.metadata.name}
-              maxLength={160}
-              onChange={(event) => {
-                const value = event.target.value;
-                onUpdateProject((current) => ({
-                  ...current,
-                  metadata: { ...current.metadata, name: value },
-                }));
-              }}
-              className={inputClass}
-            />
-          </label>
+            <div className="border-t border-[var(--border-subtle)]" />
 
-          <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--text-secondary)]">Author</span>
-            <input
-              type="text"
-              value={project.metadata.author}
-              placeholder="Optional animator or studio name"
-              onChange={(event) => {
-                const value = event.target.value;
-                onUpdateProject((current) => ({
-                  ...current,
-                  metadata: { ...current.metadata, author: value },
-                }));
-              }}
-              className={inputClass}
-            />
-          </label>
+            {/* Stroke Parameters */}
+            {toolSettings.tool !== 'hand' ? (
+              <section aria-labelledby="stroke-params-heading" className="space-y-2.5">
+                <h3 id="stroke-params-heading" className="text-xs font-semibold text-[var(--text-primary)]">
+                  Stroke Parameters
+                </h3>
 
-          <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--text-secondary)]">Notes</span>
-            <textarea
-              rows={2}
-              value={project.metadata.description}
-              maxLength={2000}
-              placeholder="Scene notes or production brief"
-              onChange={(event) => {
-                const value = event.target.value;
-                onUpdateProject((current) => ({
-                  ...current,
-                  metadata: { ...current.metadata, description: value },
-                }));
-              }}
-              className={`${inputClass} resize-none`}
-            />
-          </label>
-        </section>
+                {/* Brush Size */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">Size</span>
+                    <span className="font-studio-mono text-[var(--text-primary)]">
+                      {toolSettings.size} px
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      aria-label="Brush size slider"
+                      min={MIN_BRUSH_SIZE}
+                      max={MAX_BRUSH_SIZE}
+                      step={1}
+                      value={toolSettings.size}
+                      onChange={(event) =>
+                        onChangeToolSettings((prev) => ({
+                          ...prev,
+                          size: clampBrushSize(Number(event.target.value)),
+                        }))
+                      }
+                      className="flex-1 accent-[var(--accent)]"
+                    />
+                    <input
+                      type="number"
+                      aria-label="Brush size pixels"
+                      min={MIN_BRUSH_SIZE}
+                      max={MAX_BRUSH_SIZE}
+                      value={toolSettings.size}
+                      onChange={(event) => {
+                        const val = parseInt(event.target.value, 10);
+                        if (Number.isFinite(val)) {
+                          onChangeToolSettings((prev) => ({
+                            ...prev,
+                            size: clampBrushSize(val),
+                          }));
+                        }
+                      }}
+                      className="w-14 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-1.5 py-1 text-right font-studio-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
 
-        <div className="border-t border-[var(--border-subtle)]" />
-
-        <section aria-labelledby="canvas-section-title" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 id="canvas-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
-              Canvas Settings
-            </h3>
-            <span className="font-studio-mono text-[11px] text-[var(--text-muted)]">
-              {aspectRatio}:1
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-[var(--text-secondary)]">Width (px)</span>
-              <input
-                type="number"
-                min={MIN_CANVAS_DIM}
-                max={MAX_CANVAS_DIM}
-                value={project.settings.width}
-                onChange={(event) =>
-                  commitNumberSetting('width', event.target.value, MIN_CANVAS_DIM, MAX_CANVAS_DIM, true)
-                }
-                className={`${inputClass} font-studio-mono`}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-[var(--text-secondary)]">Height (px)</span>
-              <input
-                type="number"
-                min={MIN_CANVAS_DIM}
-                max={MAX_CANVAS_DIM}
-                value={project.settings.height}
-                onChange={(event) =>
-                  commitNumberSetting('height', event.target.value, MIN_CANVAS_DIM, MAX_CANVAS_DIM, true)
-                }
-                className={`${inputClass} font-studio-mono`}
-              />
-            </label>
-          </div>
-
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={project.settings.backgroundTransparent}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  onUpdateProject((current) => ({
-                    ...current,
-                    settings: {
-                      ...current.settings,
-                      backgroundTransparent: checked,
-                    },
-                  }));
-                }}
-                className="h-3.5 w-3.5 accent-[var(--accent)]"
-              />
-              <span>Transparent canvas background</span>
-            </label>
-
-            {!project.settings.backgroundTransparent && (
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  aria-label="Canvas background color swatch"
-                  value={project.settings.backgroundColor}
-                  onChange={(event) => {
-                    const color = event.target.value.toUpperCase();
-                    if (isValidHexColor(color)) {
-                      onUpdateProject((current) => ({
-                        ...current,
-                        settings: { ...current.settings, backgroundColor: color },
-                      }));
+                {/* Stroke Opacity */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">Opacity</span>
+                    <span className="font-studio-mono text-[var(--text-primary)]">
+                      {Math.round(toolSettings.opacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Stroke opacity"
+                    min={5}
+                    max={100}
+                    step={5}
+                    value={Math.round(toolSettings.opacity * 100)}
+                    onChange={(event) =>
+                      onChangeToolSettings((prev) => ({
+                        ...prev,
+                        opacity: Number(event.target.value) / 100,
+                      }))
                     }
-                  }}
-                  className="h-7 w-9 cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5"
-                />
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </div>
+
+                {/* Stroke Smoothing */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">Stabilizer Smoothing</span>
+                    <span className="font-studio-mono text-[var(--text-primary)]">
+                      {Math.round(toolSettings.smoothing * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Stroke stabilizer smoothing"
+                    min={0}
+                    max={85}
+                    step={5}
+                    value={Math.round(toolSettings.smoothing * 100)}
+                    onChange={(event) =>
+                      onChangeToolSettings((prev) => ({
+                        ...prev,
+                        smoothing: Number(event.target.value) / 100,
+                      }))
+                    }
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </div>
+
+                {/* Pen Pressure Sensitivity */}
+                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={toolSettings.pressureSensitivity}
+                    onChange={(event) =>
+                      onChangeToolSettings((prev) => ({
+                        ...prev,
+                        pressureSensitivity: event.target.checked,
+                      }))
+                    }
+                    className="h-3.5 w-3.5 accent-[var(--accent)]"
+                  />
+                  <span>Stylus pressure sensitivity</span>
+                </label>
+              </section>
+            ) : (
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                Drag on the canvas to pan the viewport. Hold <span className="font-studio-mono">Space</span>{' '}
+                while using any drawing tool to pan temporarily.
+              </p>
+            )}
+
+            {/* Ink Color & Swatches */}
+            {toolSettings.tool !== 'eraser' && toolSettings.tool !== 'hand' && (
+              <>
+                <div className="border-t border-[var(--border-subtle)]" />
+                <section aria-labelledby="ink-color-heading" className="space-y-2">
+                  <h3 id="ink-color-heading" className="text-xs font-semibold text-[var(--text-primary)]">
+                    Ink Color
+                  </h3>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      aria-label="Ink color picker"
+                      value={toolSettings.color}
+                      onChange={(event) => {
+                        const color = event.target.value.toUpperCase();
+                        if (isValidHexColor(color)) {
+                          onChangeToolSettings((prev) => ({ ...prev, color }));
+                        }
+                      }}
+                      className="h-7 w-9 cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Ink hex color"
+                      value={inkHexDraft}
+                      maxLength={7}
+                      onChange={(event) => {
+                        const next = event.target.value.toUpperCase();
+                        setInkHexDraft(next);
+                        if (isValidHexColor(next)) {
+                          onChangeToolSettings((prev) => ({ ...prev, color: next }));
+                        }
+                      }}
+                      onBlur={() => setInkHexDraft(toolSettings.color)}
+                      className={`${inputClass} font-studio-mono`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-8 gap-1.5" role="group" aria-label="Studio ink swatches">
+                    {STUDIO_INK_SWATCHES.map((hex) => {
+                      const selected = toolSettings.color.toUpperCase() === hex;
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`Select ink color ${hex}`}
+                          title={hex}
+                          onClick={() => onChangeToolSettings((prev) => ({ ...prev, color: hex }))}
+                          style={{ backgroundColor: hex }}
+                          className={`h-6 w-full rounded-xs border transition-transform ${
+                            selected
+                              ? 'scale-105 border-[var(--accent)] ring-1 ring-[var(--accent)]'
+                              : 'border-[var(--border-strong)] hover:scale-105'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              </>
+            )}
+
+            <div className="border-t border-[var(--border-subtle)]" />
+
+            {/* Current Cel Status */}
+            <section aria-labelledby="active-cel-heading" className="space-y-2">
+              <h3 id="active-cel-heading" className="text-xs font-semibold text-[var(--text-primary)]">
+                Active Cel
+              </h3>
+              <dl className="space-y-1 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <dt className="text-[var(--text-secondary)]">Layer</dt>
+                  <dd className="truncate max-w-[150px] font-medium text-[var(--text-primary)]">
+                    {activeLayer?.name ?? 'None'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[var(--text-secondary)]">Frame</dt>
+                  <dd className="font-studio-mono text-[var(--text-primary)]">
+                    {project.timeline.currentFrame} / {project.settings.totalFrames}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[var(--text-secondary)]">Cel Timing</dt>
+                  <dd className="font-studio-mono text-[var(--text-primary)]">
+                    {activeCel
+                      ? `Start F${activeCel.frameIndex} · Hold ${activeCel.durationFrames}f`
+                      : 'Empty frame'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[var(--text-secondary)]">Artwork</dt>
+                  <dd className="text-[var(--text-primary)]">
+                    {activeCel?.imageDataUrl ? 'Raster painted' : 'Blank'}
+                  </dd>
+                </div>
+              </dl>
+
+              <button
+                type="button"
+                disabled={!activeCel?.imageDataUrl || activeLayer?.locked}
+                onClick={onClearActiveCel}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-chrome)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--status-err)] disabled:opacity-35"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Clear Cel Artwork</span>
+              </button>
+            </section>
+          </>
+        ) : (
+          <>
+            <section aria-labelledby="meta-section-title" className="space-y-3">
+              <h3 id="meta-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
+                Project Metadata
+              </h3>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[var(--text-secondary)]">Project Name</span>
                 <input
                   type="text"
-                  aria-label="Canvas background hex color"
-                  value={project.settings.backgroundColor}
-                  maxLength={7}
+                  value={nameDraft}
+                  maxLength={160}
                   onChange={(event) => {
-                    const color = event.target.value.toUpperCase();
-                    if (isValidHexColor(color)) {
+                    const value = event.target.value;
+                    setNameDraft(value);
+                    if (value.trim().length > 0) {
                       onUpdateProject((current) => ({
                         ...current,
-                        settings: { ...current.settings, backgroundColor: color },
+                        metadata: { ...current.metadata, name: value.trim() },
                       }));
                     }
                   }}
-                  className={`${inputClass} font-studio-mono`}
+                  onBlur={() => setNameDraft(project.metadata.name)}
+                  className={inputClass}
                 />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[var(--text-secondary)]">Author</span>
+                <input
+                  type="text"
+                  value={project.metadata.author}
+                  placeholder="Optional animator or studio name"
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    onUpdateProject((current) => ({
+                      ...current,
+                      metadata: { ...current.metadata, author: value },
+                    }));
+                  }}
+                  className={inputClass}
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[var(--text-secondary)]">Notes</span>
+                <textarea
+                  rows={2}
+                  value={project.metadata.description}
+                  maxLength={2000}
+                  placeholder="Scene notes or production brief"
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    onUpdateProject((current) => ({
+                      ...current,
+                      metadata: { ...current.metadata, description: value },
+                    }));
+                  }}
+                  className={`${inputClass} resize-none`}
+                />
+              </label>
+            </section>
+
+            <div className="border-t border-[var(--border-subtle)]" />
+
+            <section aria-labelledby="canvas-section-title" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 id="canvas-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
+                  Canvas Settings
+                </h3>
+                <span className="font-studio-mono text-[11px] text-[var(--text-muted)]">
+                  {aspectRatio}:1
+                </span>
               </div>
-            )}
-          </div>
-        </section>
 
-        <div className="border-t border-[var(--border-subtle)]" />
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--text-secondary)]">Width (px)</span>
+                  <input
+                    type="number"
+                    min={MIN_CANVAS_DIM}
+                    max={MAX_CANVAS_DIM}
+                    value={project.settings.width}
+                    onChange={(event) =>
+                      commitNumberSetting('width', event.target.value, MIN_CANVAS_DIM, MAX_CANVAS_DIM, true)
+                    }
+                    className={`${inputClass} font-studio-mono`}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--text-secondary)]">Height (px)</span>
+                  <input
+                    type="number"
+                    min={MIN_CANVAS_DIM}
+                    max={MAX_CANVAS_DIM}
+                    value={project.settings.height}
+                    onChange={(event) =>
+                      commitNumberSetting('height', event.target.value, MIN_CANVAS_DIM, MAX_CANVAS_DIM, true)
+                    }
+                    className={`${inputClass} font-studio-mono`}
+                  />
+                </label>
+              </div>
 
-        <section aria-labelledby="timing-section-title" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 id="timing-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
-              Timeline Timing
-            </h3>
-            <span className="font-studio-mono text-[11px] text-[var(--text-muted)]">
-              {durationSeconds}s
-            </span>
-          </div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={project.settings.backgroundTransparent}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      onUpdateProject((current) => ({
+                        ...current,
+                        settings: {
+                          ...current.settings,
+                          backgroundTransparent: checked,
+                        },
+                      }));
+                    }}
+                    className="h-3.5 w-3.5 accent-[var(--accent)]"
+                  />
+                  <span>Transparent canvas background</span>
+                </label>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-[var(--text-secondary)]">Frame Rate (FPS)</span>
-              <input
-                type="number"
-                min={MIN_FPS}
-                max={MAX_FPS}
-                step={1}
-                value={project.settings.fps}
-                onChange={(event) =>
-                  commitNumberSetting('fps', event.target.value, MIN_FPS, MAX_FPS, false)
-                }
-                className={`${inputClass} font-studio-mono`}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-[var(--text-secondary)]">Total Frames</span>
-              <input
-                type="number"
-                min={MIN_TOTAL_FRAMES}
-                max={MAX_TOTAL_FRAMES}
-                step={1}
-                value={project.settings.totalFrames}
-                onChange={(event) =>
-                  commitNumberSetting(
-                    'totalFrames',
-                    event.target.value,
-                    MIN_TOTAL_FRAMES,
-                    MAX_TOTAL_FRAMES,
-                    true,
-                  )
-                }
-                className={`${inputClass} font-studio-mono`}
-              />
-            </label>
-          </div>
-        </section>
+                {!project.settings.backgroundTransparent && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      aria-label="Canvas background color swatch"
+                      value={project.settings.backgroundColor}
+                      onChange={(event) => {
+                        const color = event.target.value.toUpperCase();
+                        if (isValidHexColor(color)) {
+                          onUpdateProject((current) => ({
+                            ...current,
+                            settings: { ...current.settings, backgroundColor: color },
+                          }));
+                        }
+                      }}
+                      className="h-7 w-9 cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Canvas background hex color"
+                      value={bgHexDraft}
+                      maxLength={7}
+                      onChange={(event) => {
+                        const color = event.target.value.toUpperCase();
+                        setBgHexDraft(color);
+                        if (isValidHexColor(color)) {
+                          onUpdateProject((current) => ({
+                            ...current,
+                            settings: { ...current.settings, backgroundColor: color },
+                          }));
+                        }
+                      }}
+                      onBlur={() => setBgHexDraft(project.settings.backgroundColor)}
+                      className={`${inputClass} font-studio-mono`}
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
 
-        <div className="border-t border-[var(--border-subtle)]" />
+            <div className="border-t border-[var(--border-subtle)]" />
 
-        <section aria-labelledby="integrity-section-title" className="space-y-2">
-          <h3
-            id="integrity-section-title"
-            className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-            <span>Document Schema</span>
-          </h3>
+            <section aria-labelledby="timing-section-title" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 id="timing-section-title" className="text-xs font-semibold text-[var(--text-primary)]">
+                  Timeline Timing
+                </h3>
+                <span className="font-studio-mono text-[11px] text-[var(--text-muted)]">
+                  {durationSeconds}s
+                </span>
+              </div>
 
-          <dl className="space-y-1 text-[11px]">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">Format</dt>
-              <dd className="font-studio-mono text-[var(--text-primary)]">.mfproj (v{project.schemaVersion})</dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">Validation</dt>
-              <dd
-                className={`inline-flex items-center gap-1 font-medium ${
-                  validation.valid ? 'text-[var(--status-ok)]' : 'text-[var(--status-err)]'
-                }`}
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--text-secondary)]">Frame Rate (FPS)</span>
+                  <input
+                    type="number"
+                    min={MIN_FPS}
+                    max={MAX_FPS}
+                    step={1}
+                    value={project.settings.fps}
+                    onChange={(event) =>
+                      commitNumberSetting('fps', event.target.value, MIN_FPS, MAX_FPS, false)
+                    }
+                    className={`${inputClass} font-studio-mono`}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--text-secondary)]">Total Frames</span>
+                  <input
+                    type="number"
+                    min={MIN_TOTAL_FRAMES}
+                    max={MAX_TOTAL_FRAMES}
+                    step={1}
+                    value={project.settings.totalFrames}
+                    onChange={(event) =>
+                      commitNumberSetting(
+                        'totalFrames',
+                        event.target.value,
+                        MIN_TOTAL_FRAMES,
+                        MAX_TOTAL_FRAMES,
+                        true,
+                      )
+                    }
+                    className={`${inputClass} font-studio-mono`}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <div className="border-t border-[var(--border-subtle)]" />
+
+            <section aria-labelledby="integrity-section-title" className="space-y-2">
+              <h3
+                id="integrity-section-title"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]"
               >
-                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                <span>{validation.valid ? 'Valid document' : 'Needs attention'}</span>
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">Document ID</dt>
-              <dd className="truncate max-w-[165px] font-studio-mono text-[var(--text-muted)]" title={project.id}>
-                {project.id}
-              </dd>
-            </div>
-          </dl>
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                <span>Document Schema</span>
+              </h3>
 
-          {!validation.valid && (
-            <ul className="mt-1.5 space-y-1 text-[11px] text-[var(--status-err)]">
-              {validation.errors.map((err) => (
-                <li key={err}>{err}</li>
-              ))}
-            </ul>
-          )}
-        </section>
+              <dl className="space-y-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Format</dt>
+                  <dd className="font-studio-mono text-[var(--text-primary)]">
+                    .mfproj (v{project.schemaVersion})
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Validation</dt>
+                  <dd
+                    className={`inline-flex items-center gap-1 font-medium ${
+                      validation.valid ? 'text-[var(--status-ok)]' : 'text-[var(--status-err)]'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    <span>{validation.valid ? 'Valid document' : 'Needs attention'}</span>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Document ID</dt>
+                  <dd
+                    className="truncate max-w-[155px] font-studio-mono text-[var(--text-muted)]"
+                    title={project.id}
+                  >
+                    {project.id}
+                  </dd>
+                </div>
+              </dl>
+
+              {!validation.valid && (
+                <ul className="mt-1.5 space-y-1 text-[11px] text-[var(--status-err)]">
+                  {validation.errors.map((err) => (
+                    <li key={err}>{err}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </aside>
   );

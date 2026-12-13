@@ -8,11 +8,17 @@ import type {
   CreateProjectInput,
   OpenProjectResponse,
   ProjectDocument,
+  RecentProjectEntry,
+  RecordRecentProjectInput,
   RecoveryEntry,
   SaveProjectResponse,
 } from '../types/project';
 import {
+  MAX_NAME_LEN,
+  MAX_THUMBNAIL_DATA_BYTES,
   createProjectDocument,
+  isSafeId,
+  isValidPngDataUrl,
   parseAndValidateProjectJson,
   sanitizeFileName,
   validateProjectDocument,
@@ -21,6 +27,8 @@ import {
 const PREFS_STORAGE_KEY = 'motionforge.preferences.v1';
 const SAVED_PROJECTS_KEY = 'motionforge.saved_projects.v1';
 const RECOVERY_STORE_KEY = 'motionforge.recoveries.v1';
+const RECENT_PROJECTS_KEY = 'motionforge.recent_projects.v1';
+const MAX_RECENT_ENTRIES = 30;
 
 interface StoredRecoveryEnvelope {
   entry: RecoveryEntry;
@@ -53,6 +61,24 @@ function getDefaultStorage(): KeyValueStorage {
       memory.delete(k);
     },
   };
+}
+
+function createSafeDictionary<T>(raw: unknown): Record<string, T> {
+  const dict = Object.create(null) as Record<string, T>;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return dict;
+  }
+  for (const [key, value] of Object.entries(raw as Record<string, T>)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      continue;
+    }
+    dict[key] = value;
+  }
+  return dict;
+}
+
+function hasOwn(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
@@ -173,9 +199,10 @@ export class BrowserLocalStorageService {
       throw new Error(validation.errors.join(' '));
     }
 
-    const fileName = targetPath && targetPath.trim().length > 0
-      ? targetPath.trim()
-      : `${sanitizeFileName(updatedDoc.metadata.name)}.mfproj`;
+    const fileName =
+      targetPath && targetPath.trim().length > 0
+        ? targetPath.trim()
+        : `${sanitizeFileName(updatedDoc.metadata.name)}.mfproj`;
     const normalizedPath = fileName.toLowerCase().endsWith('.mfproj')
       ? fileName
       : `${fileName}.mfproj`;
@@ -214,15 +241,128 @@ export class BrowserLocalStorageService {
 
   openSavedProjectByPath(path: string): OpenProjectResponse {
     const map = this.readSavedMap();
+    if (!hasOwn(map, path)) {
+      throw new Error(`Project file could not be found in local workspace storage: ${path}`);
+    }
     const record = map[path];
     if (!record) {
-      throw new Error(`Project file not found in local workspace storage: ${path}`);
+      throw new Error(`Project file could not be found in local workspace storage: ${path}`);
     }
     return this.openProjectFromRawText(record.serialized, record.path);
   }
 
+  deleteSavedProjectByPath(path: string): void {
+    const map = this.readSavedMap();
+    if (hasOwn(map, path)) {
+      delete map[path];
+      this.store.setItem(SAVED_PROJECTS_KEY, JSON.stringify(map));
+    }
+  }
+
   listSavedProjectPaths(): string[] {
     return Object.keys(this.readSavedMap()).sort();
+  }
+
+  listRecentProjects(): RecentProjectEntry[] {
+    const savedMap = this.readSavedMap();
+    const entries = this.readRecentList().map((entry) => {
+      const exists = hasOwn(savedMap, entry.path);
+      const record = exists ? savedMap[entry.path] : undefined;
+      const byteSize = record
+        ? new TextEncoder().encode(record.serialized).byteLength
+        : entry.byteSize;
+      const thumbnailDataUrl = isValidPngDataUrl(entry.thumbnailDataUrl, MAX_THUMBNAIL_DATA_BYTES)
+        ? entry.thumbnailDataUrl
+        : null;
+      return {
+        ...entry,
+        exists,
+        byteSize,
+        thumbnailDataUrl,
+      };
+    });
+    return entries.sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+  }
+
+  recordRecentProject(input: RecordRecentProjectInput): RecentProjectEntry[] {
+    if (!isSafeId(input.id)) {
+      throw new Error('Recent project ID is empty or malformed.');
+    }
+    const trimmedName = input.name.trim();
+    if (trimmedName.length === 0 || trimmedName.length > MAX_NAME_LEN) {
+      throw new Error(`Project name must be between 1 and ${MAX_NAME_LEN} characters.`);
+    }
+    const trimmedPath = input.path.trim();
+    if (!trimmedPath.toLowerCase().endsWith('.mfproj')) {
+      throw new Error('Recent project path must end with .mfproj.');
+    }
+
+    const sanitizedThumb = isValidPngDataUrl(input.thumbnailDataUrl, MAX_THUMBNAIL_DATA_BYTES)
+      ? input.thumbnailDataUrl
+      : null;
+
+    const savedMap = this.readSavedMap();
+    const exists = hasOwn(savedMap, trimmedPath);
+
+    const nextList = this.readRecentList().filter(
+      (item) => item.path.toLowerCase() !== trimmedPath.toLowerCase(),
+    );
+
+    nextList.unshift({
+      id: input.id,
+      name: trimmedName,
+      path: trimmedPath,
+      width: input.width,
+      height: input.height,
+      fps: input.fps,
+      totalFrames: input.totalFrames,
+      layerCount: input.layerCount,
+      updatedAt: input.updatedAt,
+      lastOpenedAt: new Date().toISOString(),
+      exists,
+      byteSize: input.byteSize,
+      thumbnailDataUrl: sanitizedThumb,
+    });
+
+    const capped = nextList.slice(0, MAX_RECENT_ENTRIES);
+    this.store.setItem(RECENT_PROJECTS_KEY, JSON.stringify(capped));
+    return this.listRecentProjects();
+  }
+
+  removeRecentProject(path: string): RecentProjectEntry[] {
+    const trimmed = path.trim().toLowerCase();
+    const filtered = this.readRecentList().filter((item) => item.path.toLowerCase() !== trimmed);
+    this.store.setItem(RECENT_PROJECTS_KEY, JSON.stringify(filtered));
+    return this.listRecentProjects();
+  }
+
+  renameRecentProject(path: string, newName: string): RecentProjectEntry[] {
+    const trimmedName = newName.trim();
+    if (trimmedName.length === 0 || trimmedName.length > MAX_NAME_LEN) {
+      throw new Error(`Project name must be between 1 and ${MAX_NAME_LEN} characters.`);
+    }
+    const opened = this.openSavedProjectByPath(path);
+    const updated: ProjectDocument = {
+      ...opened.document,
+      metadata: {
+        ...opened.document.metadata,
+        name: trimmedName,
+      },
+    };
+    const saved = this.saveProject(updated, path);
+    const entries = this.readRecentList().map((entry) =>
+      entry.path.toLowerCase() === path.toLowerCase()
+        ? {
+            ...entry,
+            name: trimmedName,
+            updatedAt: saved.savedAt,
+            byteSize: saved.byteSize,
+            exists: true,
+          }
+        : entry,
+    );
+    this.store.setItem(RECENT_PROJECTS_KEY, JSON.stringify(entries));
+    return this.listRecentProjects();
   }
 
   writeAutosave(document: ProjectDocument, sourcePath: string | null): RecoveryEntry {
@@ -258,7 +398,13 @@ export class BrowserLocalStorageService {
   }
 
   restoreRecovery(projectId: string): OpenProjectResponse {
+    if (!isSafeId(projectId)) {
+      throw new Error('Recovery project identifier is malformed.');
+    }
     const map = this.readRecoveryMap();
+    if (!hasOwn(map, projectId)) {
+      throw new Error(`Recovery snapshot not found for project "${projectId}".`);
+    }
     const item = map[projectId];
     if (!item) {
       throw new Error(`Recovery snapshot not found for project "${projectId}".`);
@@ -275,38 +421,60 @@ export class BrowserLocalStorageService {
   }
 
   discardRecovery(projectId: string): void {
+    if (!isSafeId(projectId)) {
+      return;
+    }
     const map = this.readRecoveryMap();
-    delete map[projectId];
-    this.store.setItem(RECOVERY_STORE_KEY, JSON.stringify(map));
+    if (hasOwn(map, projectId)) {
+      delete map[projectId];
+      this.store.setItem(RECOVERY_STORE_KEY, JSON.stringify(map));
+    }
   }
 
   private readSavedMap(): Record<string, SavedProjectRecord> {
     const raw = this.store.getItem(SAVED_PROJECTS_KEY);
     if (!raw) {
-      return {};
+      return createSafeDictionary<SavedProjectRecord>(null);
     }
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, SavedProjectRecord>)
-        : {};
+      return createSafeDictionary<SavedProjectRecord>(JSON.parse(raw));
     } catch {
-      return {};
+      return createSafeDictionary<SavedProjectRecord>(null);
     }
   }
 
   private readRecoveryMap(): Record<string, StoredRecoveryEnvelope> {
     const raw = this.store.getItem(RECOVERY_STORE_KEY);
     if (!raw) {
-      return {};
+      return createSafeDictionary<StoredRecoveryEnvelope>(null);
+    }
+    try {
+      return createSafeDictionary<StoredRecoveryEnvelope>(JSON.parse(raw));
+    } catch {
+      return createSafeDictionary<StoredRecoveryEnvelope>(null);
+    }
+  }
+
+  private readRecentList(): RecentProjectEntry[] {
+    const raw = this.store.getItem(RECENT_PROJECTS_KEY);
+    if (!raw) {
+      return [];
     }
     try {
       const parsed = JSON.parse(raw) as unknown;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, StoredRecoveryEnvelope>)
-        : {};
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed.filter(
+        (item): item is RecentProjectEntry =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as RecentProjectEntry).id === 'string' &&
+          typeof (item as RecentProjectEntry).path === 'string' &&
+          typeof (item as RecentProjectEntry).name === 'string',
+      );
     } catch {
-      return {};
+      return [];
     }
   }
 }

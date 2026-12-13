@@ -14,6 +14,8 @@ pub const MAX_SCENES: usize = 500;
 pub const MAX_LAYERS_PER_SCENE: usize = 500;
 pub const MAX_NAME_LEN: usize = 160;
 pub const MAX_DESCRIPTION_LEN: usize = 2000;
+pub const MAX_CEL_IMAGE_DATA_BYTES: usize = 12 * 1024 * 1024;
+pub const MAX_THUMBNAIL_DATA_BYTES: usize = 512 * 1024;
 
 pub fn is_valid_hex_color(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -21,6 +23,22 @@ pub fn is_valid_hex_color(value: &str) -> bool {
         return false;
     }
     bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn is_valid_png_data_url(value: &str, max_bytes: usize) -> bool {
+    const PREFIX: &str = "data:image/png;base64,";
+    if value.len() > max_bytes {
+        return false;
+    }
+    let Some(payload) = value.strip_prefix(PREFIX) else {
+        return false;
+    };
+    if payload.is_empty() {
+        return false;
+    }
+    payload
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
 }
 
 pub fn is_safe_id(id: &str) -> bool {
@@ -175,6 +193,40 @@ pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
                     layer.name
                 )));
             }
+            let mut cel_ids = HashSet::new();
+            for cel in &layer.cels {
+                if !is_safe_id(&cel.id) {
+                    return Err(AppError::validation("Cel ID is empty or malformed."));
+                }
+                if !cel_ids.insert(cel.id.clone()) {
+                    return Err(AppError::validation(format!(
+                        "Duplicate cel ID '{}' in layer '{}'.",
+                        cel.id, layer.name
+                    )));
+                }
+                if !(MIN_TOTAL_FRAMES..=MAX_TOTAL_FRAMES).contains(&cel.frame_index) {
+                    return Err(AppError::validation(format!(
+                        "Cel '{}' frame index is out of valid bounds.",
+                        cel.id
+                    )));
+                }
+                if !(MIN_TOTAL_FRAMES..=MAX_TOTAL_FRAMES).contains(&cel.duration_frames) {
+                    return Err(AppError::validation(format!(
+                        "Cel '{}' duration must be at least 1 frame.",
+                        cel.id
+                    )));
+                }
+                let invalid_image = cel
+                    .image_data_url
+                    .as_deref()
+                    .is_some_and(|url| !is_valid_png_data_url(url, MAX_CEL_IMAGE_DATA_BYTES));
+                if invalid_image {
+                    return Err(AppError::validation(format!(
+                        "Cel '{}' contains invalid or unsupported embedded image data.",
+                        cel.id
+                    )));
+                }
+            }
         }
     }
 
@@ -244,5 +296,18 @@ mod tests {
         assert!(validate_relative_asset_path("/etc/passwd").is_err());
         assert!(validate_relative_asset_path("C:\\Windows\\win.ini").is_err());
         assert!(validate_relative_asset_path("assets/bad\0name.png").is_err());
+    }
+
+    #[test]
+    fn validates_embedded_png_data_urls_strictly() {
+        assert!(is_valid_png_data_url("data:image/png;base64,iVBORw0KGgo=", 1024));
+        assert!(!is_valid_png_data_url("data:image/svg+xml;base64,PHN2Zz4=", 1024));
+        assert!(!is_valid_png_data_url("javascript:alert(1)", 1024));
+        assert!(!is_valid_png_data_url("data:image/png;base64,", 1024));
+
+        let mut doc = sample_doc();
+        doc.scenes[0].layers[0].cels[0].image_data_url =
+            Some("data:image/svg+xml;base64,PHN2Zz4=".to_string());
+        assert!(validate_project(&doc).is_err());
     }
 }

@@ -4,9 +4,11 @@ import { CanvasStage } from './components/CanvasStage';
 import { LeftWorkspacePanel } from './components/LeftWorkspacePanel';
 import { MainToolbar } from './components/MainToolbar';
 import { MenuBar } from './components/MenuBar';
+import { ProjectManagerView } from './components/ProjectManagerView';
 import { RightInspectorPanel } from './components/RightInspectorPanel';
 import { StatusBar } from './components/StatusBar';
 import { TimelineFrameworkPanel } from './components/TimelineFrameworkPanel';
+import { ToolRail } from './components/ToolRail';
 import { AboutDialog } from './components/modals/AboutDialog';
 import { ErrorDialog } from './components/modals/ErrorDialog';
 import { NewProjectDialog } from './components/modals/NewProjectDialog';
@@ -19,10 +21,15 @@ import {
   discardRecovery,
   getAppInfo,
   isTauriRuntime,
+  listRecentProjects,
   listRecoveries,
   loadPreferences,
+  openProjectByPath,
   openProjectFromText,
   openProjectWithDialog,
+  recordRecentProject,
+  removeRecentProject,
+  renameRecentProject,
   restoreRecovery,
   savePreferences,
   saveProject,
@@ -40,8 +47,36 @@ import {
   type AppInfo,
   type CreateProjectInput,
   type ProjectDocument,
+  type RecentProjectEntry,
   type RecoveryEntry,
 } from './types/project';
+import { renderProjectThumbnail } from './utils/compositor';
+import {
+  DEFAULT_TOOL_SETTINGS,
+  clampBrushSize,
+  type StudioToolId,
+  type ToolSettings,
+} from './utils/drawingEngine';
+import {
+  clearCelImage,
+  createBlankCelAtFrame,
+  deleteCelAtFrame,
+  duplicateCelAtFrame,
+  setCelDuration,
+  updateCelImage,
+} from './utils/frameOps';
+import {
+  addRasterLayer,
+  deleteLayer,
+  duplicateLayer,
+  getActiveLayer,
+  getActiveScene,
+  renameLayer,
+  reorderLayer,
+  setLayerOpacity,
+  toggleLayerLock,
+  toggleLayerVisibility,
+} from './utils/layerOps';
 import {
   canRedo,
   canUndo,
@@ -51,10 +86,23 @@ import {
   undoHistory,
   type HistoryState,
 } from './utils/projectHistory';
+import { MAX_PROJECT_FILE_BYTES } from './utils/projectValidation';
 import { isEditableElement, matchShortcut } from './utils/shortcuts';
 import { applyThemeToDocument, resolveTheme } from './utils/theme';
+import {
+  centerViewport,
+  computeActualSizeViewport,
+  stepZoom,
+  type ViewportState,
+} from './utils/viewport';
 
-type PendingGuardAction = 'new' | 'open' | 'close' | { type: 'restore'; projectId: string };
+type PendingGuardAction =
+  | 'new'
+  | 'open'
+  | 'close'
+  | { type: 'restore'; projectId: string }
+  | { type: 'openRecent'; entry: RecentProjectEntry }
+  | { type: 'preset'; input: CreateProjectInput };
 
 export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo>({
@@ -77,7 +125,14 @@ export default function App() {
   const [isDirty, setIsDirty] = useState(false);
   const [lastAutosaveAt, setLastAutosaveAt] = useState<string | null>(null);
   const [recoveries, setRecoveries] = useState<RecoveryEntry[]>([]);
+  const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>([]);
+  const [showProjectManager, setShowProjectManager] = useState(true);
   const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
+
+  // Phase 5 & 6 workspace state
+  const [viewport, setViewport] = useState<ViewportState>(() => computeActualSizeViewport());
+  const [fitTrigger, setFitTrigger] = useState(0);
+  const [toolSettings, setToolSettings] = useState<ToolSettings>(DEFAULT_TOOL_SETTINGS);
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -91,7 +146,19 @@ export default function App() {
   const noticeTimerRef = useRef<number | null>(null);
 
   const project = history ? history.present : null;
+  const projectRef = useRef<ProjectDocument | null>(null);
+  const projectPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    projectRef.current = project;
+    projectPathRef.current = projectPath;
+  }, [project, projectPath]);
+
   const resolvedTheme = resolveTheme(preferences.theme, systemPrefersDark);
+  const showingLibrary = !project || showProjectManager;
+  const activeScene = project ? getActiveScene(project) : null;
+  const activeLayer = project ? getActiveLayer(project) : null;
+  const canDeleteActiveLayer = Boolean(activeScene && activeScene.layers.length > 1 && activeLayer);
 
   const showNotice = useCallback((message: string) => {
     setNotice(message);
@@ -122,15 +189,16 @@ export default function App() {
     return () => media.removeEventListener('change', listener);
   }, []);
 
-  // Load app info, preferences, and uncommitted recovery snapshots at startup
+  // Load app info, preferences, recent projects, and recovery snapshots at startup
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [info, prefs, foundRecoveries] = await Promise.all([
+        const [info, prefs, foundRecoveries, foundRecents] = await Promise.all([
           getAppInfo(),
           loadPreferences(),
           listRecoveries(),
+          listRecentProjects(),
         ]);
         if (!active) {
           return;
@@ -138,6 +206,7 @@ export default function App() {
         setAppInfo(info);
         setPreferences(prefs);
         setRecoveries(foundRecoveries);
+        setRecentProjects(foundRecents);
       } catch (err) {
         if (!active) {
           return;
@@ -178,12 +247,50 @@ export default function App() {
     }
   }, []);
 
+  const refreshRecents = useCallback(async () => {
+    try {
+      const list = await listRecentProjects();
+      setRecentProjects(list);
+    } catch (err) {
+      console.error('Unable to list recent projects:', err);
+    }
+  }, []);
+
+  const syncRecentEntryForDocument = useCallback(
+    async (doc: ProjectDocument, path: string, byteSize: number) => {
+      try {
+        const thumbnailDataUrl = await renderProjectThumbnail(doc);
+        const scene = getActiveScene(doc);
+        const updated = await recordRecentProject({
+          id: doc.id,
+          name: doc.metadata.name,
+          path,
+          width: doc.settings.width,
+          height: doc.settings.height,
+          fps: doc.settings.fps,
+          totalFrames: doc.settings.totalFrames,
+          layerCount: scene.layers.length,
+          byteSize,
+          updatedAt: doc.metadata.updatedAt,
+          thumbnailDataUrl,
+        });
+        setRecentProjects(updated);
+      } catch (err) {
+        console.error('Unable to update recent project index:', err);
+      }
+    },
+    [],
+  );
+
   const updateProject = useCallback((updater: (current: ProjectDocument) => ProjectDocument) => {
     setHistory((prev) => {
       if (!prev) {
         return prev;
       }
       const next = updater(prev.present);
+      if (next === prev.present) {
+        return prev;
+      }
       return pushHistory(prev, next);
     });
     setIsDirty(true);
@@ -237,11 +344,176 @@ export default function App() {
           ...prev.present,
           timeline: {
             ...prev.present.timeline,
-            zoomPxPerFrame: Math.max(14, Math.min(44, pxPerFrame)),
+            zoomPxPerFrame: Math.max(16, Math.min(44, pxPerFrame)),
           },
         },
       };
     });
+  }, []);
+
+  // Phase 7: Raster Layer operations (all undoable)
+  const handleAddLayer = useCallback(() => {
+    updateProject((current) => addRasterLayer(current));
+  }, [updateProject]);
+
+  const handleDuplicateLayer = useCallback(
+    (layerId?: string) => {
+      updateProject((current) => {
+        const targetId = layerId ?? getActiveLayer(current)?.id;
+        return targetId ? duplicateLayer(current, targetId) : current;
+      });
+    },
+    [updateProject],
+  );
+
+  const handleDeleteLayer = useCallback(
+    (layerId?: string) => {
+      updateProject((current) => {
+        const scene = getActiveScene(current);
+        if (scene.layers.length <= 1) {
+          return current;
+        }
+        const targetId = layerId ?? getActiveLayer(current)?.id;
+        return targetId ? deleteLayer(current, targetId) : current;
+      });
+    },
+    [updateProject],
+  );
+
+  const handleRenameLayer = useCallback(
+    (layerId: string, nextName: string) => {
+      updateProject((current) => renameLayer(current, layerId, nextName));
+    },
+    [updateProject],
+  );
+
+  const handleReorderLayer = useCallback(
+    (layerId: string, direction: 'up' | 'down') => {
+      updateProject((current) => reorderLayer(current, layerId, direction));
+    },
+    [updateProject],
+  );
+
+  const handleToggleLayerVisibility = useCallback(
+    (layerId: string) => {
+      updateProject((current) => toggleLayerVisibility(current, layerId));
+    },
+    [updateProject],
+  );
+
+  const handleToggleLayerLock = useCallback(
+    (layerId: string) => {
+      updateProject((current) => toggleLayerLock(current, layerId));
+    },
+    [updateProject],
+  );
+
+  const handleSetLayerOpacity = useCallback(
+    (layerId: string, opacity: number) => {
+      updateProject((current) => setLayerOpacity(current, layerId, opacity));
+    },
+    [updateProject],
+  );
+
+  // Phase 6 & 8: Stroke & Cel operations (all undoable)
+  const handleCommitCelStroke = useCallback(
+    (layerId: string, frame: number, pngDataUrl: string) => {
+      updateProject((current) => updateCelImage(current, layerId, frame, pngDataUrl));
+    },
+    [updateProject],
+  );
+
+  const handleCreateBlankCel = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) =>
+      createBlankCelAtFrame(current, activeLayer.id, current.timeline.currentFrame),
+    );
+    showNotice(`Created blank cel at frame ${project.timeline.currentFrame}.`);
+  }, [project, activeLayer, updateProject, showNotice]);
+
+  const handleDuplicateCel = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) =>
+      duplicateCelAtFrame(current, activeLayer.id, current.timeline.currentFrame),
+    );
+    showNotice('Duplicated cel to next frame.');
+  }, [project, activeLayer, updateProject, showNotice]);
+
+  const handleDeleteCel = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) =>
+      deleteCelAtFrame(current, activeLayer.id, current.timeline.currentFrame),
+    );
+    showNotice(`Removed cel at frame ${project.timeline.currentFrame}.`);
+  }, [project, activeLayer, updateProject, showNotice]);
+
+  const handleChangeCelHold = useCallback(
+    (delta: number) => {
+      if (!project || !activeLayer) {
+        return;
+      }
+      if (activeLayer.locked) {
+        showNotice(`Layer "${activeLayer.name}" is locked.`);
+        return;
+      }
+      updateProject((current) =>
+        setCelDuration(current, activeLayer.id, current.timeline.currentFrame, { delta }),
+      );
+    },
+    [project, activeLayer, updateProject, showNotice],
+  );
+
+  const handleClearCelArtwork = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) =>
+      clearCelImage(current, activeLayer.id, current.timeline.currentFrame),
+    );
+    showNotice(`Cleared artwork on "${activeLayer.name}", frame ${project.timeline.currentFrame}.`);
+  }, [project, activeLayer, updateProject, showNotice]);
+
+  // Phase 5 Viewport commands
+  const handleZoomIn = useCallback(() => {
+    setViewport((prev) => ({ ...prev, zoom: stepZoom(prev.zoom, 'in') }));
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    setViewport((prev) => ({ ...prev, zoom: stepZoom(prev.zoom, 'out') }));
+  }, []);
+
+  const handleFitView = useCallback(() => {
+    setFitTrigger((n) => n + 1);
+  }, []);
+
+  const handleActualSize = useCallback(() => {
+    setViewport(computeActualSizeViewport());
+  }, []);
+
+  const handleCenterCanvas = useCallback(() => {
+    setViewport((prev) => centerViewport(prev));
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -275,6 +547,10 @@ export default function App() {
         setProjectPath(result.path);
         setIsDirty(false);
         setLastAutosaveAt(null);
+        setShowProjectManager(false);
+        if (result.path) {
+          await syncRecentEntryForDocument(result.document, result.path, result.byteSize);
+        }
         showNotice(`Opened "${result.document.metadata.name}".`);
       } catch (err) {
         setErrorModal({
@@ -288,13 +564,63 @@ export default function App() {
     } else {
       fileInputRef.current?.click();
     }
-  }, [showNotice]);
+  }, [showNotice, syncRecentEntryForDocument]);
 
+  const executeOpenRecentProject = useCallback(
+    async (entry: RecentProjectEntry) => {
+      if (!entry.exists) {
+        setErrorModal({
+          title: 'Project File Missing',
+          message: `The project file at "${entry.path}" could not be found. It may have been moved or deleted outside MotionForge Studio.`,
+        });
+        await refreshRecents();
+        return;
+      }
+      try {
+        const opened = await openProjectByPath(entry.path);
+        setHistory(createHistory(opened.document));
+        setProjectPath(opened.path);
+        setIsDirty(false);
+        setLastAutosaveAt(null);
+        setShowProjectManager(false);
+        if (opened.path) {
+          await syncRecentEntryForDocument(opened.document, opened.path, opened.byteSize);
+        }
+        showNotice(`Opened "${opened.document.metadata.name}".`);
+      } catch (err) {
+        setErrorModal({
+          title: 'Unable to Open Recent Project',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'The recent project file could not be opened or validated.',
+        });
+        await refreshRecents();
+      }
+    },
+    [refreshRecents, showNotice, syncRecentEntryForDocument],
+  );
+
+  // Hardened browser file picker: validates extension and byte size BEFORE reading file into RAM
   const handleBrowserFileSelected = useCallback(
     async (event: React.ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
       event.target.value = '';
       if (!file) {
+        return;
+      }
+      if (!file.name.toLowerCase().endsWith('.mfproj')) {
+        setErrorModal({
+          title: 'Unsupported File Type',
+          message: 'Please select a MotionForge Studio project file with the .mfproj extension.',
+        });
+        return;
+      }
+      if (file.size > MAX_PROJECT_FILE_BYTES) {
+        setErrorModal({
+          title: 'Project File Too Large',
+          message: `Selected file exceeds the ${Math.round(MAX_PROJECT_FILE_BYTES / (1024 * 1024))} MB safety limit.`,
+        });
         return;
       }
       try {
@@ -304,6 +630,10 @@ export default function App() {
         setProjectPath(opened.path);
         setIsDirty(false);
         setLastAutosaveAt(null);
+        setShowProjectManager(false);
+        if (opened.path) {
+          await syncRecentEntryForDocument(opened.document, opened.path, file.size);
+        }
         showNotice(`Opened "${opened.document.metadata.name}".`);
       } catch (err) {
         setErrorModal({
@@ -315,7 +645,7 @@ export default function App() {
         });
       }
     },
-    [showNotice],
+    [showNotice, syncRecentEntryForDocument],
   );
 
   const handleSave = useCallback(
@@ -328,11 +658,14 @@ export default function App() {
         if (!saved) {
           return false;
         }
-        setHistory((prev) => (prev ? { ...prev, present: saved.document } : createHistory(saved.document)));
+        setHistory((prev) =>
+          prev ? { ...prev, present: saved.document } : createHistory(saved.document),
+        );
         setProjectPath(saved.path);
         setIsDirty(false);
         await discardRecovery(saved.document.id);
         await refreshRecoveries();
+        await syncRecentEntryForDocument(saved.document, saved.path, saved.byteSize);
         showNotice(
           forceSaveAs
             ? `Saved project copy as "${saved.path}".`
@@ -347,7 +680,7 @@ export default function App() {
         return false;
       }
     },
-    [project, projectPath, refreshRecoveries, showNotice],
+    [project, projectPath, refreshRecoveries, showNotice, syncRecentEntryForDocument],
   );
 
   const handleTriggerAutosaveNow = useCallback(async () => {
@@ -367,14 +700,18 @@ export default function App() {
     }
   }, [project, projectPath, refreshRecoveries, showNotice]);
 
-  // Automatic periodic autosave for dirty documents
+  // Automatic periodic autosave for dirty documents using refs so continuous drawing never resets the timer
   useEffect(() => {
-    if (!preferences.autosaveEnabled || !project || !isDirty) {
+    if (!preferences.autosaveEnabled || !isDirty) {
       return;
     }
     const intervalMs = Math.max(15, preferences.autosaveIntervalSeconds) * 1000;
     const timer = window.setInterval(() => {
-      void writeAutosave(project, projectPath)
+      const currentDoc = projectRef.current;
+      if (!currentDoc) {
+        return;
+      }
+      void writeAutosave(currentDoc, projectPathRef.current)
         .then((entry) => {
           setLastAutosaveAt(entry.savedAt);
           return refreshRecoveries();
@@ -385,7 +722,7 @@ export default function App() {
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [preferences.autosaveEnabled, preferences.autosaveIntervalSeconds, project, projectPath, isDirty, refreshRecoveries]);
+  }, [preferences.autosaveEnabled, preferences.autosaveIntervalSeconds, isDirty, refreshRecoveries]);
 
   const executeRestoreRecovery = useCallback(
     async (projectId: string) => {
@@ -394,6 +731,7 @@ export default function App() {
         setHistory(createHistory(restored.document));
         setProjectPath(restored.path);
         setIsDirty(true);
+        setShowProjectManager(false);
         setRecoveryBannerDismissed(true);
         showNotice(`Restored "${restored.document.metadata.name}" from autosave snapshot.`);
       } catch (err) {
@@ -422,6 +760,75 @@ export default function App() {
     [refreshRecoveries, showNotice],
   );
 
+  const handleRenameRecentProject = useCallback(
+    async (path: string, newName: string): Promise<boolean> => {
+      try {
+        const updatedList = await renameRecentProject(path, newName);
+        setRecentProjects(updatedList);
+        // Keep active open document title synchronized if it matches the renamed path
+        if (projectPathRef.current === path) {
+          setHistory((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  present: {
+                    ...prev.present,
+                    metadata: { ...prev.present.metadata, name: newName.trim() },
+                  },
+                }
+              : prev,
+          );
+        }
+        showNotice(`Renamed project to "${newName.trim()}".`);
+        return true;
+      } catch (err) {
+        setErrorModal({
+          title: 'Rename Failed',
+          message: err instanceof Error ? err.message : 'Unable to rename the project.',
+        });
+        return false;
+      }
+    },
+    [showNotice],
+  );
+
+  const handleRemoveRecentProject = useCallback(
+    async (path: string) => {
+      try {
+        const updatedList = await removeRecentProject(path);
+        setRecentProjects(updatedList);
+        showNotice('Removed project from recent list.');
+      } catch (err) {
+        setErrorModal({
+          title: 'Unable to Remove Entry',
+          message: err instanceof Error ? err.message : 'Could not update recent projects list.',
+        });
+      }
+    },
+    [showNotice],
+  );
+
+  const handleCreateProject = useCallback(
+    async (input: CreateProjectInput) => {
+      try {
+        const doc = await createProject(input);
+        setHistory(createHistory(doc));
+        setProjectPath(null);
+        setIsDirty(true);
+        setLastAutosaveAt(null);
+        setNewProjectOpen(false);
+        setShowProjectManager(false);
+        showNotice(`Created project "${doc.metadata.name}".`);
+      } catch (err) {
+        setErrorModal({
+          title: 'Project Creation Failed',
+          message: err instanceof Error ? err.message : 'Unable to create project.',
+        });
+      }
+    },
+    [showNotice],
+  );
+
   const runGuardedAction = useCallback(
     (action: PendingGuardAction) => {
       if (project && isDirty) {
@@ -437,11 +844,23 @@ export default function App() {
         setProjectPath(null);
         setIsDirty(false);
         setLastAutosaveAt(null);
-      } else {
+        setShowProjectManager(true);
+      } else if (action.type === 'restore') {
         void executeRestoreRecovery(action.projectId);
+      } else if (action.type === 'openRecent') {
+        void executeOpenRecentProject(action.entry);
+      } else {
+        void handleCreateProject(action.input);
       }
     },
-    [project, isDirty, executeOpenFlow, executeRestoreRecovery],
+    [
+      project,
+      isDirty,
+      executeOpenFlow,
+      executeRestoreRecovery,
+      executeOpenRecentProject,
+      handleCreateProject,
+    ],
   );
 
   const completePendingGuard = useCallback(
@@ -456,31 +875,16 @@ export default function App() {
         setProjectPath(null);
         setIsDirty(false);
         setLastAutosaveAt(null);
-      } else {
+        setShowProjectManager(true);
+      } else if (action.type === 'restore') {
         void executeRestoreRecovery(action.projectId);
+      } else if (action.type === 'openRecent') {
+        void executeOpenRecentProject(action.entry);
+      } else {
+        void handleCreateProject(action.input);
       }
     },
-    [executeOpenFlow, executeRestoreRecovery],
-  );
-
-  const handleCreateProject = useCallback(
-    async (input: CreateProjectInput) => {
-      try {
-        const doc = await createProject(input);
-        setHistory(createHistory(doc));
-        setProjectPath(null);
-        setIsDirty(true);
-        setLastAutosaveAt(null);
-        setNewProjectOpen(false);
-        showNotice(`Created project "${doc.metadata.name}".`);
-      } catch (err) {
-        setErrorModal({
-          title: 'Project Creation Failed',
-          message: err instanceof Error ? err.message : 'Unable to create project.',
-        });
-      }
-    },
-    [showNotice],
+    [executeOpenFlow, executeRestoreRecovery, executeOpenRecentProject, handleCreateProject],
   );
 
   const updateLayout = useCallback(
@@ -508,6 +912,10 @@ export default function App() {
     [preferences, persistPreferences],
   );
 
+  const handleSelectTool = useCallback((tool: StudioToolId) => {
+    setToolSettings((prev) => ({ ...prev, tool }));
+  }, []);
+
   // Global keyboard shortcut dispatcher
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -515,11 +923,40 @@ export default function App() {
       if (!matched) {
         return;
       }
-      // Allow Undo/Redo/Save inside text fields only for Save/New/Open/Prefs; avoid hijacking input text Undo
-      if (
-        isEditableElement(event.target) &&
-        (matched === 'edit.undo' || matched === 'edit.redo' || matched === 'edit.redoY')
-      ) {
+
+      const editingText = isEditableElement(event.target);
+      const anyModalOpen =
+        newProjectOpen ||
+        preferencesOpen ||
+        shortcutsOpen ||
+        aboutOpen ||
+        errorModal !== null ||
+        pendingGuard !== null;
+
+      // Never hijack single-key shortcuts or text undo/redo while user is typing in an input
+      const isModifierSafe =
+        matched === 'file.new' ||
+        matched === 'file.open' ||
+        matched === 'file.save' ||
+        matched === 'file.saveAs' ||
+        matched === 'workspace.prefs' ||
+        matched === 'workspace.left' ||
+        matched === 'workspace.right' ||
+        matched === 'workspace.timeline' ||
+        matched === 'help.shortcuts';
+
+      if (editingText && !isModifierSafe) {
+        return;
+      }
+      if (anyModalOpen && matched !== 'help.shortcuts') {
+        return;
+      }
+
+      const isCanvasShortcut =
+        matched.startsWith('tool.') ||
+        matched.startsWith('view.') ||
+        matched.startsWith('timeline.');
+      if (isCanvasShortcut && (!project || showProjectManager)) {
         return;
       }
 
@@ -544,6 +981,53 @@ export default function App() {
         case 'edit.redoY':
           handleRedo();
           break;
+        case 'tool.brush':
+          handleSelectTool('brush');
+          break;
+        case 'tool.pencil':
+          handleSelectTool('pencil');
+          break;
+        case 'tool.eraser':
+          handleSelectTool('eraser');
+          break;
+        case 'tool.hand':
+          handleSelectTool('hand');
+          break;
+        case 'tool.sizeDown':
+          setToolSettings((prev) => ({ ...prev, size: clampBrushSize(prev.size - 2) }));
+          break;
+        case 'tool.sizeUp':
+          setToolSettings((prev) => ({ ...prev, size: clampBrushSize(prev.size + 2) }));
+          break;
+        case 'view.zoomIn':
+        case 'view.zoomInPlus':
+          handleZoomIn();
+          break;
+        case 'view.zoomOut':
+          handleZoomOut();
+          break;
+        case 'view.fit':
+          handleFitView();
+          break;
+        case 'view.actual':
+          handleActualSize();
+          break;
+        case 'timeline.prevFrame':
+          if (project) {
+            handleSelectFrame(project.timeline.currentFrame - 1);
+          }
+          break;
+        case 'timeline.nextFrame':
+          if (project) {
+            handleSelectFrame(project.timeline.currentFrame + 1);
+          }
+          break;
+        case 'timeline.blankCel':
+          handleCreateBlankCel();
+          break;
+        case 'timeline.holdPlus':
+          handleChangeCelHold(1);
+          break;
         case 'workspace.prefs':
           setPreferencesOpen(true);
           break;
@@ -566,11 +1050,34 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [runGuardedAction, handleSave, handleUndo, handleRedo, updateLayout]);
+  }, [
+    project,
+    showProjectManager,
+    newProjectOpen,
+    preferencesOpen,
+    shortcutsOpen,
+    aboutOpen,
+    errorModal,
+    pendingGuard,
+    runGuardedAction,
+    handleSave,
+    handleUndo,
+    handleRedo,
+    handleSelectTool,
+    handleZoomIn,
+    handleZoomOut,
+    handleFitView,
+    handleActualSize,
+    handleSelectFrame,
+    handleCreateBlankCel,
+    handleChangeCelHold,
+    updateLayout,
+  ]);
 
   const latestRecovery = recoveries[0] ?? null;
   const showRecoveryBanner =
     !recoveryBannerDismissed &&
+    !showingLibrary &&
     latestRecovery !== null &&
     (!project || project.id !== latestRecovery.projectId);
 
@@ -589,10 +1096,12 @@ export default function App() {
 
       <MenuBar
         hasProject={project !== null}
+        canDeleteLayer={canDeleteActiveLayer}
         canUndo={canUndo(history)}
         canRedo={canRedo(history)}
         layout={preferences.layout}
         theme={preferences.theme}
+        onOpenProjectLibrary={() => setShowProjectManager(true)}
         onNewProject={() => runGuardedAction('new')}
         onOpenProject={() => runGuardedAction('open')}
         onSaveProject={() => void handleSave(false)}
@@ -600,6 +1109,14 @@ export default function App() {
         onCloseProject={() => runGuardedAction('close')}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onAddLayer={handleAddLayer}
+        onDuplicateLayer={() => handleDuplicateLayer()}
+        onDeleteLayer={() => handleDeleteLayer()}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onFitView={handleFitView}
+        onActualSize={handleActualSize}
+        onCenterCanvas={handleCenterCanvas}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onToggleLeftPanel={() =>
           updateLayout((l) => ({ ...l, leftPanelVisible: !l.leftPanelVisible }))
@@ -625,11 +1142,19 @@ export default function App() {
 
       <MainToolbar
         hasProject={project !== null}
+        showingProjectManager={showingLibrary}
         isDirty={isDirty}
         canUndo={canUndo(history)}
         canRedo={canRedo(history)}
         layout={preferences.layout}
         theme={preferences.theme}
+        onToggleProjectManager={() => {
+          if (project) {
+            setShowProjectManager((prev) => !prev);
+          } else {
+            setShowProjectManager(true);
+          }
+        }}
         onNewProject={() => runGuardedAction('new')}
         onOpenProject={() => runGuardedAction('open')}
         onSaveProject={() => void handleSave(false)}
@@ -696,87 +1221,131 @@ export default function App() {
       )}
 
       {/* Primary desktop workspace body */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {preferences.layout.leftPanelVisible && (
-            <>
-              <LeftWorkspacePanel
-                width={preferences.layout.leftPanelWidth}
+      {showingLibrary ? (
+        <ProjectManagerView
+          hasActiveProject={project !== null}
+          recentProjects={recentProjects}
+          recoveries={recoveries}
+          onReturnToDocument={() => setShowProjectManager(false)}
+          onOpenNewProjectDialog={() => runGuardedAction('new')}
+          onQuickCreatePreset={(input) => runGuardedAction({ type: 'preset', input })}
+          onOpenProjectDialog={() => runGuardedAction('open')}
+          onOpenRecentProject={(entry) => runGuardedAction({ type: 'openRecent', entry })}
+          onRenameRecentProject={handleRenameRecentProject}
+          onRemoveRecentProject={(path) => void handleRemoveRecentProject(path)}
+          onRestoreRecovery={(projectId) => runGuardedAction({ type: 'restore', projectId })}
+          onDiscardRecovery={(projectId) => void handleDiscardRecovery(projectId)}
+        />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {preferences.layout.leftPanelVisible && (
+              <>
+                <LeftWorkspacePanel
+                  width={preferences.layout.leftPanelWidth}
+                  project={project}
+                  recoveries={recoveries}
+                  onSelectLayer={handleSelectLayer}
+                  onAddLayer={handleAddLayer}
+                  onDuplicateLayer={handleDuplicateLayer}
+                  onDeleteLayer={handleDeleteLayer}
+                  onRenameLayer={handleRenameLayer}
+                  onReorderLayer={handleReorderLayer}
+                  onToggleLayerVisibility={handleToggleLayerVisibility}
+                  onToggleLayerLock={handleToggleLayerLock}
+                  onSetLayerOpacity={handleSetLayerOpacity}
+                  onTriggerAutosaveNow={() => void handleTriggerAutosaveNow()}
+                  onRestoreRecovery={(projectId) =>
+                    runGuardedAction({ type: 'restore', projectId })
+                  }
+                  onDiscardRecovery={(projectId) => void handleDiscardRecovery(projectId)}
+                />
+                <ResizeHandle
+                  orientation="vertical"
+                  label="Resize left workspace panel"
+                  onDelta={(delta) =>
+                    updateLayout((l) => ({
+                      ...l,
+                      leftPanelWidth: Math.max(200, Math.min(420, l.leftPanelWidth + delta)),
+                    }))
+                  }
+                />
+              </>
+            )}
+
+            <ToolRail
+              toolSettings={toolSettings}
+              disabled={!project}
+              onSelectTool={handleSelectTool}
+              onClearActiveCel={handleClearCelArtwork}
+            />
+
+            {project && (
+              <CanvasStage
                 project={project}
-                recoveries={recoveries}
+                showGrid={preferences.layout.showStageGrid}
+                showRulers={preferences.layout.showStageRulers}
+                toolSettings={toolSettings}
+                viewport={viewport}
+                fitTrigger={fitTrigger}
+                onChangeViewport={setViewport}
+                onCommitCelStroke={handleCommitCelStroke}
+                onBlockedDraw={showNotice}
+              />
+            )}
+
+            {preferences.layout.rightPanelVisible && (
+              <>
+                <ResizeHandle
+                  orientation="vertical"
+                  label="Resize inspector panel"
+                  onDelta={(delta) =>
+                    updateLayout((l) => ({
+                      ...l,
+                      rightPanelWidth: Math.max(230, Math.min(460, l.rightPanelWidth - delta)),
+                    }))
+                  }
+                />
+                <RightInspectorPanel
+                  width={preferences.layout.rightPanelWidth}
+                  project={project}
+                  toolSettings={toolSettings}
+                  onChangeToolSettings={setToolSettings}
+                  onClearActiveCel={handleClearCelArtwork}
+                  onUpdateProject={updateProject}
+                />
+              </>
+            )}
+          </div>
+
+          {preferences.layout.timelinePanelVisible && (
+            <>
+              <ResizeHandle
+                orientation="horizontal"
+                label="Resize timeline panel"
+                onDelta={(delta) =>
+                  updateLayout((l) => ({
+                    ...l,
+                    timelinePanelHeight: Math.max(150, Math.min(420, l.timelinePanelHeight - delta)),
+                  }))
+                }
+              />
+              <TimelineFrameworkPanel
+                height={preferences.layout.timelinePanelHeight}
+                project={project}
+                onSelectFrame={handleSelectFrame}
                 onSelectLayer={handleSelectLayer}
-                onTriggerAutosaveNow={() => void handleTriggerAutosaveNow()}
-                onRestoreRecovery={(projectId) =>
-                  runGuardedAction({ type: 'restore', projectId })
-                }
-                onDiscardRecovery={(projectId) => void handleDiscardRecovery(projectId)}
-              />
-              <ResizeHandle
-                orientation="vertical"
-                label="Resize left workspace panel"
-                onDelta={(delta) =>
-                  updateLayout((l) => ({
-                    ...l,
-                    leftPanelWidth: Math.max(180, Math.min(420, l.leftPanelWidth + delta)),
-                  }))
-                }
-              />
-            </>
-          )}
-
-          <CanvasStage
-            project={project}
-            showGrid={preferences.layout.showStageGrid}
-            showRulers={preferences.layout.showStageRulers}
-            recoveries={recoveries}
-            onNewProject={() => runGuardedAction('new')}
-            onOpenProject={() => runGuardedAction('open')}
-            onRestoreRecovery={(projectId) => runGuardedAction({ type: 'restore', projectId })}
-          />
-
-          {preferences.layout.rightPanelVisible && (
-            <>
-              <ResizeHandle
-                orientation="vertical"
-                label="Resize document inspector panel"
-                onDelta={(delta) =>
-                  updateLayout((l) => ({
-                    ...l,
-                    rightPanelWidth: Math.max(220, Math.min(460, l.rightPanelWidth - delta)),
-                  }))
-                }
-              />
-              <RightInspectorPanel
-                width={preferences.layout.rightPanelWidth}
-                project={project}
-                onUpdateProject={updateProject}
+                onChangeZoom={handleChangeTimelineZoom}
+                onCreateBlankCel={handleCreateBlankCel}
+                onDuplicateCel={handleDuplicateCel}
+                onDeleteCel={handleDeleteCel}
+                onChangeCelHold={handleChangeCelHold}
+                onClearCelArtwork={handleClearCelArtwork}
               />
             </>
           )}
         </div>
-
-        {preferences.layout.timelinePanelVisible && (
-          <>
-            <ResizeHandle
-              orientation="horizontal"
-              label="Resize timeline panel"
-              onDelta={(delta) =>
-                updateLayout((l) => ({
-                  ...l,
-                  timelinePanelHeight: Math.max(140, Math.min(420, l.timelinePanelHeight - delta)),
-                }))
-              }
-            />
-            <TimelineFrameworkPanel
-              height={preferences.layout.timelinePanelHeight}
-              project={project}
-              onSelectFrame={handleSelectFrame}
-              onSelectLayer={handleSelectLayer}
-              onChangeZoom={handleChangeTimelineZoom}
-            />
-          </>
-        )}
-      </div>
+      )}
 
       <StatusBar
         project={project}
@@ -794,6 +1363,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
+          data-testid="studio-status-toast"
           className="fixed bottom-10 right-4 z-40 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] shadow-lg"
         >
           {notice}

@@ -2,59 +2,64 @@
 
 ## A. Batch Information
 
-- **Batch Number:** Initial (Batch 1)
-- **Phase Numbers:** Phases 1, 2, and 3
+- **Batch Number:** Batch 2 (Authorized 5-Phase Implementation & Full Security Audit)
+- **Phase Numbers:** Phases 4, 5, 6, 7, and 8 (building on Batch 1 Phases 1–3)
 - **Phase Names:**
-  - Phase 1 — Architecture, Project Foundation and Development Environment
-  - Phase 2 — Desktop Shell, Interface System and Workspace Layout
-  - Phase 3 — Project Documents, Native Project Format and Persistence
-- **Completion Status:** Implemented & AI Studio checks verified; Rust toolchain checks and Windows packaging awaiting GitHub Actions Windows runner (`windows-latest`)
+  - Phase 4 — Project Manager and Project Library
+  - Phase 5 — Canvas Engine and Viewport Controls
+  - Phase 6 — Core Brush and Drawing Tools
+  - Phase 7 — Raster Layers and Layer Management
+  - Phase 8 — Frame-by-Frame Animation Engine
+- **Completion Status:** Implemented & AI Studio verified (32/32 automated unit tests + full Playwright Chromium E2E and visual audit passing); Rust toolchain checks and Windows NSIS/MSI packaging awaiting GitHub Actions Windows runner (`windows-latest`)
 - **Implemented Functionality:**
-  - Genuine Tauri v2 + Rust backend (`src-tauri/`) with `#![forbid(unsafe_code)]`, strict CSP, least-privilege capabilities, Windows NSIS/MSI installer metadata, and valid PNG + Windows `.ico` icons.
-  - Strict TypeScript (`strict`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `noUncheckedIndexedAccess`) React 19 + Vite frontend with typed Tauri IPC bridge (`src/services/storageBridge.ts`) and local browser preview adapter (`src/services/browserStorage.ts`).
-  - Full desktop workspace shell: Menu Bar (`File`, `Edit`, `View`, `Help`), Main Toolbar, resizable & collapsible Left Workspace Panel (Document structure + Recovery snapshots), HTML Canvas 2D Stage (artboard rendering, transparency checkerboard, composition grid, pixel rulers, empty state), Right Document Inspector (live metadata/canvas/timing editing + schema validation readout), Bottom Timeline Framework Panel (frame ruler, amber playhead, timecode `MM:SS:FF`, layer tracks, zoom slider), and factual Status Bar.
-  - 4 zero-color-cast ergonomic studio themes researched for 2D animation software: **System (Default)**, **Studio Dark** (`#191919`/`#262626`), **Paper Light** (`#E4E4E4`/`#F5F5F5`), and **Neutral Mid-Gray** (`#363636`/`#474747`), with Cobalt Studio Blue (`#3B78FF`) accent and Warm Amber (`#E5A93B`) playhead indicator.
-  - Versioned native `.mfproj` v1 document format supporting metadata, canvas settings, scenes, layers, cels, keyframe tracks, camera settings, and relative-path asset manifests.
-  - Atomic project saving with `.bak` backup preservation in Rust, strict schema & path-traversal validation in both TypeScript and Rust, periodic autosave + crash recovery restore/discard flows, unsaved-changes confirmation guard, invalid-file error dialog, and bounded document Undo/Redo history.
-  - GitHub Actions Windows build workflow (`.github/workflows/windows-build.yml`) configured to run all frontend checks, Rust checks, and Tauri v2 NSIS/MSI packaging and upload artifacts.
+  - **Phase 4 (Project Manager & Project Library):** Full Project Library launcher (`ProjectManagerView.tsx`) with 5 one-click Quick Start Presets, honest empty state (zero fabricated sample projects), real multi-layer composited PNG thumbnails generated on save (`compositor.ts`), live search filter, Project Details inspector, inline rename (updating the actual `.mfproj` file atomically), remove from recents, missing-file detection, and uncommitted recovery snapshot listing. Implemented in both Rust (`src-tauri/src/project/recent.rs`) and browser preview storage (`src/services/browserStorage.ts`).
+  - **Phase 5 (Canvas Engine & Viewport Controls):** Complete viewport math engine (`src/utils/viewport.ts`) and interactive DPR-scaled HTML Canvas 2D stage (`src/components/CanvasStage.tsx`) supporting cursor-anchored mouse wheel zoom, zoom step/preset selector, Fit to View (`Ctrl+0`), 100% Actual Size (`Shift+1`), Center Canvas, Hand/Spacebar/Middle-click panning, zoom-adaptive horizontal & vertical rulers, pixel grid at `>=600%` zoom, integer-aligned transparency checkerboard, backdrop mode switcher (`Document BG`, `Light Paper`, `Dark Matte`), and live `X, Y` document cursor coordinates.
+  - **Phase 6 (Core Brush & Drawing Tools):** Responsive Canvas 2D raster drawing engine (`src/utils/drawingEngine.ts`), vertical Tool Rail (`src/components/ToolRail.tsx`), and Tool Inspector tab (`src/components/RightInspectorPanel.tsx`) providing Brush (`B`), Pencil (`P`), Eraser (`E`), and Hand (`H`) tools with size (`1–200px`, `[`/`]`), uniform per-stroke opacity (`5–100%`), stabilizer smoothing (`0–85%`), stylus `PointerEvent` pressure sensitivity, dense dab interpolation, 8 curated studio ink swatches + color picker/hex input, `Escape` live stroke cancellation, locked/hidden layer protection notices, and full stroke Undo/Redo without 60Hz React re-renders.
+  - **Phase 7 (Raster Layers & Layer Management):** Multi-layer stack engine (`src/utils/layerOps.ts`) and Layers Manager (`src/components/LeftWorkspacePanel.tsx`) supporting Add Raster Layer, Duplicate Layer, Delete Layer (protected so at least 1 layer always remains), inline Rename, Z-order Reorder Up/Down, Visibility toggle, Lock toggle, Layer Opacity slider (`0–100%`), live miniature per-layer cel thumbnails, top-to-bottom Z-order Canvas 2D compositing, `.mfproj` persistence, and full Undo/Redo.
+  - **Phase 8 (Frame-by-Frame Animation Engine):** Per-frame cel engine (`src/utils/frameOps.ts`) and upgraded interactive Timeline (`src/components/TimelineFrameworkPanel.tsx`) supporting independent raster artwork per frame, First/Prev/Next/Last transport (`,`/`.`), Insert Blank Cel (`F7`) with clean hold splitting, Duplicate Cel with automatic non-overlapping right-shift, Delete Cel, Cel Hold/Exposure adjustment (`+1`/`-1`, `F5`) with non-overlapping shift, Clear Cel Artwork, visual artwork/blank/hold-bar indicators, `.mfproj` persistence, and full Undo/Redo.
+  - **Batch 1 Security & Reliability Hardening:** Fixed prototype-chain pollution risk in browser storage, added strict PNG-only data URL validation in TypeScript and Rust, added pre-read `.mfproj` extension & 50 MB size check in browser file picker, switched Rust preference writes to unique-temp-file atomic writes, fixed continuous-drawing autosave timer reset bug, fixed Document tab hex/name draft inputs, guarded single-key shortcuts inside text inputs/modals, and removed unused Rust dead code (`ProjectSummary`, `summarize_project`).
 - **Incomplete Functionality:**
-  - Rust compilation/test execution (`cargo check`, `cargo test`, `cargo fmt --check`, `cargo clippy`) and Tauri Windows executable/installer generation have **not yet been executed** because `rustc`/`cargo` are not installed in the AI Studio Linux container. These checks are configured to execute on `windows-latest` in `.github/workflows/windows-build.yml` upon manual GitHub push.
-  - Phases 4–37 are intentionally unstarted in accordance with the batch-approval roadmap.
+  - Rust compilation/test execution (`cargo check`, `cargo test`, `cargo fmt --check`, `cargo clippy`) and Tauri Windows executable/installer generation have **not yet been executed** in AI Studio because `rustc`/`cargo` are not installed in the Linux container. These run on `windows-latest` via `.github/workflows/windows-build.yml` upon GitHub push.
+  - Phases 9–37 remain intentionally unstarted pending explicit user approval.
 
 ---
 
-## B. Files Changed
+## B. Files Changed (Phases 4–8 & Security Audit)
 
-### Workspace & Configuration
-- `roadmap.md` — Created complete 37-phase development roadmap with statuses and acceptance criteria.
-- `verification-report.md` — Created structured Batch 1 verification and audit report.
-- `README.md` — Created project overview, `.mfproj` v1 format summary, development commands, and Windows CI guide.
-- `.github/workflows/windows-build.yml` — Hardened Windows CI workflow (`windows-latest`) with explicit `package-lock.json` gate, `actions/setup-node@v4` (`cache: npm`, `cache-dependency-path: package-lock.json`), `Swatinem/rust-cache@v2` (`src-tauri -> target`), PowerShell `$ErrorActionPreference = "Continue"` + `2>&1 | Tee-Object` + strict `$LASTEXITCODE` checks, `npm ci`, `npm audit --audit-level=high`, frontend/Rust checks, Tauri v2 NSIS/MSI packaging, SHA-256 artifact manifest verification, and artifact uploads.
-- `package-lock.json` — Generated deterministic npm lockfile so `actions/setup-node@v4` caching and `npm ci` succeed on GitHub Actions.
-- `package.json` — Set `motionforge-studio` v0.1.0 identity, added `typecheck`, `lint`, `test` scripts, added `@tauri-apps/api` and `@tauri-apps/plugin-dialog`, and removed unused starter dependencies including stale `esbuild@0.25.0` that conflicted with `vite@8` peerOptional resolution.
-- `tsconfig.json` — Enabled strict TypeScript checks (`strict`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`, `noFallthroughCasesInSwitch`).
-- `vite.config.ts` — Aligned `@` alias to `./src` and configured Tauri v2 Vite options while preserving AI Studio HMR guard.
-- `metadata.json`, `index.html`, `.gitignore`, `.env.example` — Updated app identity, strict offline-first zero-external-font posture, and Rust/Tauri/Windows/CI report ignore patterns.
+### Rust Backend (`src-tauri/`)
+- `src-tauri/src/project/recent.rs` *(NEW)* — Phase 4 recent projects index (`list_recent_projects`, `record_recent_project`, `remove_recent_project`, `rename_recent_project`) with disk existence detection, strict PNG thumbnail sanitization, and Rust unit tests.
+- `src-tauri/src/project/schema.rs` — Added backward-compatible optional `image_data_url` field to `CelDocument`; removed unused `ProjectSummary` struct.
+- `src-tauri/src/project/validation.rs` — Added `MAX_CEL_IMAGE_DATA_BYTES` (12 MB), `MAX_THUMBNAIL_DATA_BYTES` (512 KB), strict `is_valid_png_data_url`, full cel validation (IDs, duplicates, bounds, PNG URLs), and unit test `validates_embedded_png_data_urls_strictly`.
+- `src-tauri/src/project/mod.rs` — Exported `recent` module.
+- `src-tauri/src/preferences.rs` — Replaced fixed `preferences.json.tmp` path with `crate::project::storage::atomic_write_bytes`.
+- `src-tauri/src/lib.rs` — Removed unused `summarize_project` IPC command; registered `list_recent`, `record_recent`, `remove_recent`, and `rename_recent`.
 
-### Tauri v2 & Rust Backend (`src-tauri/`)
-- `src-tauri/Cargo.toml`, `src-tauri/build.rs`, `src-tauri/rustfmt.toml` — Rust crate manifest (`edition = 2021`, `rust-version = 1.77.2`), Tauri v2 build script, and deterministic formatting config (`max_width = 100`, `fn_call_width = 100`, `newline_style = "Unix"`).
-- `src-tauri/tauri.conf.json` — Tauri v2 desktop window, strict offline CSP, and Windows NSIS/MSI bundle configuration (`timestampUrl: null` for schema-compliant unsigned builds).
-- `src-tauri/capabilities/default.json` — Narrowest practical Tauri v2 capabilities (window sizing/title + `dialog:allow-open` and `dialog:allow-save` only).
-- `src-tauri/icons/{32x32.png,128x128.png,128x128@2x.png,icon.ico}` — Generated valid PNG and Windows ICO application icons.
-- `src-tauri/src/main.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/error.rs` — Entry point, `#![forbid(unsafe_code)]`, typed IPC commands, and structured error serialization.
-- `src-tauri/src/preferences.rs` — Atomic user preferences persistence, bounds clamping, fallback recovery, and unit tests.
-- `src-tauri/src/project/{mod.rs,schema.rs,validation.rs,storage.rs,recovery.rs}` — `.mfproj` v1 schema, strict bounds/path-traversal validator, atomic file save with `.bak` backup, crash recovery snapshot manager, and Rust unit tests.
+### Frontend Core Engines & Services (`src/`)
+- `src/types/project.ts` — Added optional `imageDataUrl` on `CelDocument`, plus `RecentProjectEntry` and `RecordRecentProjectInput`.
+- `src/utils/projectValidation.ts` — Added `isValidPngDataUrl`, cel validation in `validateProjectDocument`, and exported `generateId`.
+- `src/utils/viewport.ts` *(NEW)* — Pure viewport zoom/pan/fit/100%/center, `screenToCanvas`/`canvasToScreen`, `zoomAroundScreenPoint`, and `getRulerStep`.
+- `src/utils/drawingEngine.ts` *(NEW)* — Tool settings, clamping, stylus pressure normalization, stroke smoothing, dab interpolation, and Canvas 2D stroke rendering.
+- `src/utils/layerOps.ts` *(NEW)* — Immutable layer CRUD, Z-order reordering, visibility/lock/opacity toggles, and edit-permission guard.
+- `src/utils/frameOps.ts` *(NEW)* — Immutable per-frame cel creation, hold splitting, non-overlapping duplication/exposure shifts, strict PNG cel image storage, clearing, and deletion.
+- `src/utils/compositor.ts` *(NEW)* — Safe PNG image loader and multi-layer Canvas 2D thumbnail generator.
+- `src/utils/shortcuts.ts` — Added keyboard shortcuts for Tools (`B`, `P`, `E`, `H`, `[`, `]`), Viewport (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`, `Shift+1`), and Timeline (`,`, `.`, `F5`, `F7`).
+- `src/services/browserStorage.ts` — Hardened with null-prototype dictionaries (`Object.create(null)`), `hasOwn`, and `isSafeId`; implemented Phase 4 recent projects index, rename, remove, and missing-file detection.
+- `src/services/storageBridge.ts` — Unified Tauri IPC and browser preview API for `openProjectByPath`, `listRecentProjects`, `recordRecentProject`, `removeRecentProject`, and `renameRecentProject`.
 
-### Frontend Application & Tests (`src/`)
-- `src/index.css` — Tailwind v4 configuration (`@custom-variant dark`) and semantic neutral tokens for Light, Dark, and Neutral Mid-Gray themes.
-- `src/types/{project.ts,preferences.ts}` — Strict TypeScript document and preference types matching the Rust schema.
-- `src/utils/{projectValidation.ts,projectHistory.ts,theme.ts,shortcuts.ts}` — Pure validation, undo/redo history, 4-theme resolver, and shortcut dispatcher.
-- `src/services/{browserStorage.ts,storageBridge.ts}` — Browser preview local persistence adapter and unified Tauri/Browser IPC bridge.
-- `src/components/{MenuBar.tsx,MainToolbar.tsx,LeftWorkspacePanel.tsx,CanvasStage.tsx,RightInspectorPanel.tsx,TimelineFrameworkPanel.tsx,StatusBar.tsx}` — Modular desktop workspace interface.
-- `src/components/ui/{Dialog.tsx,ConfirmDialog.tsx,ResizeHandle.tsx}` — Accessible reusable desktop UI primitives.
-- `src/components/modals/{NewProjectDialog.tsx,PreferencesDialog.tsx,ShortcutsDialog.tsx,AboutDialog.tsx,ErrorDialog.tsx}` — Studio dialogs.
-- `src/App.tsx` — Desktop workspace state orchestration, autosave timer, crash recovery banner, keyboard shortcut wiring, and unsaved-changes guard.
-- `src/utils/{projectValidation.test.ts,projectHistory.test.ts,theme.test.ts}` & `src/services/browserStorage.test.ts` — Automated frontend unit & integration test suites.
+### Frontend UI Components (`src/components/` & `src/App.tsx`)
+- `src/components/ProjectManagerView.tsx` *(NEW)* — Phase 4 Project Library launcher, Quick Start Presets, search filter, real thumbnail cards, Project Details inspector, inline rename, and recovery section.
+- `src/components/ToolRail.tsx` *(NEW)* — Phase 6 vertical drawing tool rail with active ink color swatch, brush size readout, and Clear Cel shortcut.
+- `src/components/CanvasStage.tsx` — Upgraded to full Phase 5–8 interactive DPR-scaled Canvas 2D stage with zoom/pan, dynamic rulers, pixel grid, multi-layer compositing, live offscreen stroke painting, `Escape` cancellation, and locked/hidden layer guard.
+- `src/components/LeftWorkspacePanel.tsx` — Upgraded to Phase 7 Raster Layers Manager with live cel thumbnails, visibility/lock/opacity/reorder/duplicate/rename/delete controls, plus Recovery tab.
+- `src/components/RightInspectorPanel.tsx` — Added Phase 6 `Tool` tab and fixed Batch 1 hex color and project name draft input bugs in `Document` tab.
+- `src/components/TimelineFrameworkPanel.tsx` — Upgraded to Phase 8 frame-by-frame cel bar with frame transport, Blank Cel, Duplicate Cel, Hold `+1`/`-1`, Clear, Delete, and top-to-bottom layer sync.
+- `src/components/MenuBar.tsx`, `src/components/MainToolbar.tsx`, `src/components/modals/ShortcutsDialog.tsx` — Added Project Library access, Layer menu, Viewport controls, and all 7 shortcut categories.
+- `src/App.tsx` — Orchestrated Phases 4–8 workflows, thumbnail sync on save/open, pre-read file size & `.mfproj` check, ref-based periodic autosave fix, and text-input shortcut protection.
+
+### Automated Tests & Documentation
+- `src/utils/{viewport.test.ts,drawingEngine.test.ts,layerOps.test.ts,frameOps.test.ts}` *(NEW)* — Dedicated unit test suites for Phases 5–8 pure engines.
+- `src/utils/projectValidation.test.ts`, `src/services/browserStorage.test.ts` — Extended with security regression tests (SVG/HTML data URL rejection, prototype-pollution key blocking, recent-project missing-file & rename lifecycle).
+- `package.json`, `roadmap.md`, `walkthrough.md`, `verification-report.md` — Updated test script, roadmap statuses, security walkthrough, and verification evidence.
 
 ---
 
@@ -62,14 +67,14 @@
 
 | Build / Check | Command / Workflow | Environment | Result | Details |
 |---|---|---|---|---|
-| Dependency lockfile & audit | `npm install --package-lock-only` & `npm audit --audit-level=moderate` | AI Studio Linux (Node v22.23.5, npm 10.9.9) | **PASS** | Generated `package-lock.json` cleanly after removing unused `esbuild@0.25.0`; `found 0 vulnerabilities`. |
+| Dependency security audit | `npm audit --audit-level=moderate` | AI Studio Linux (Node v22.23.5, npm 10.9.9) | **PASS** | `found 0 vulnerabilities`; `package-lock.json` clean. |
 | TypeScript strict check | `npm run lint` (`tsc --noEmit`) | AI Studio Linux (TypeScript 7.0.2) | **PASS** | Exit code 0; zero type errors, zero unused locals/parameters. |
 | Frontend production bundle | `compile_applet` (`vite build`) | AI Studio Linux (Vite 8.3.0) | **PASS** | Production bundle built cleanly into `dist/`. |
-| Frontend test runner | `npm test` (`tsx --test ...`) | AI Studio Linux (Node v22.23.5) | **PASS** | 15/15 tests passed via the exact `npm test` script invoked by Windows CI. |
-| Rust formatting check | `cargo fmt --all -- --check` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Statically audited line widths, import ordering, and wrapping; configured in `.github/workflows/windows-build.yml`. |
-| Rust clippy lint | `cargo clippy --all-targets -- -D warnings` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Statically audited & fixed `manual_range_contains`, `field_reassign_with_default`, `redundant_closure`, and `derivable_impls`; configured in `.github/workflows/windows-build.yml`. |
-| Rust compilation check | `cargo check` | AI Studio Linux | **Not run** | `rustc`/`cargo` are not installed in the AI Studio Linux container. Configured in `.github/workflows/windows-build.yml`. |
-| Tauri v2 Windows build & NSIS/MSI bundle | `.github/workflows/windows-build.yml` | GitHub Actions `windows-latest` | **Failed run #1; fixed, awaiting re-run** | Run #1 failed at `actions/setup-node@v4` due to missing `package-lock.json`. Lockfile committed and workflow audited/hardened; ready for re-push. |
+| Frontend unit & security suite | `npm test` (`tsx --test ...`) | AI Studio Linux (Node v22.23.5) | **PASS** | **32/32 tests passed** across all 8 test files. |
+| Rust static line/WS/CRLF audit | Node static audit across 10 `src-tauri/src/**/*.rs` files | AI Studio Linux | **PASS** | 0 lines > 100 chars, 0 CRLF line endings, 0 trailing whitespace. |
+| Unreferenced source file check | Node static import graph check across 40 `src/` files | AI Studio Linux | **PASS** | `Unreferenced files: NONE`. |
+| Rust toolchain checks (`fmt`, `clippy`, `check`, `test`) | `.github/workflows/windows-build.yml` | GitHub Actions `windows-latest` | **Not run locally** | `rustc`/`cargo` not installed in AI Studio Linux container; configured to execute automatically on GitHub push. |
+| Tauri v2 Windows NSIS/MSI bundle | `.github/workflows/windows-build.yml` | GitHub Actions `windows-latest` | **Pending user push** | Awaiting user push to GitHub to run Windows CI and verify installers. |
 
 ---
 
@@ -77,61 +82,37 @@
 
 | Test Suite / Verification | Command / Method | What It Verifies | Actual Result | Status |
 |---|---|---|---|---|
-| Project validation & security unit tests | `npx --yes tsx --test src/utils/projectValidation.test.ts` | `.mfproj` v1 creation, bounds validation, malformed JSON rejection, unsupported schema rejection, asset path-traversal blocking (`../`, `/etc/passwd`, `C:\`, null bytes), timecode formatting | 6/6 tests passed | **PASS** |
-| Document Undo/Redo history tests | `npx --yes tsx --test src/utils/projectHistory.test.ts` | Undo/redo transitions, redo branch clearing on edit, bounded stack cap (`MAX_HISTORY_ENTRIES`) | 3/3 tests passed | **PASS** |
-| Theme resolution tests | `npx --yes tsx --test src/utils/theme.test.ts` | System theme default, OS dark/light resolution, 4-theme catalog completeness | 2/2 tests passed | **PASS** |
-| Persistence, recovery & preferences tests | `npx --yes tsx --test src/services/browserStorage.test.ts` | Project create/save/reopen roundtrip, autosave write/list/restore/discard, preference clamping & malformed JSON fallback, invalid `.mfproj` rejection | 4/4 tests passed | **PASS** |
-| Live browser interactive & visual verification (Playwright Chromium, 1440×900) | `playwright-cli` Rounds 1 & 2 | Empty state, New Project form validation error + creation, HTML Canvas 2D artboard + rulers + grid rendering, Inspector live FPS/name editing, Undo/Redo, Save state update, Timeline frame selection + timecode sync, all 4 themes (System Light, Studio Dark, Neutral Mid-Gray, Paper Light), Preferences persistence across reload, Recovery snapshot banner on reload; 0 console errors, 0 console warnings | All journeys passed; 0 errors, 0 warnings | **PASS** |
-| Rust backend unit tests (`schema`, `validation`, `storage`, `recovery`, `preferences`) | `cargo test --verbose` | Atomic save, `.bak` backup creation, malformed JSON rejection, `.mfproj` extension enforcement, path-traversal blocking, recovery roundtrip, preferences clamping | **Not run** (no local `cargo` binary in container; configured in Windows CI) | **Not run** |
+| Project validation & PNG security tests | `src/utils/projectValidation.test.ts` | `.mfproj` v1 creation, bounds, malformed JSON, path traversal blocking, strict PNG-only cel data URL enforcement (rejects SVG/HTML) | 7/7 passed | **PASS** |
+| Document Undo/Redo history tests | `src/utils/projectHistory.test.ts` | Undo/redo transitions, redo clear on new edit, bounded history cap | 3/3 passed | **PASS** |
+| Theme resolution tests | `src/utils/theme.test.ts` | System default theme, OS dark/light resolution, 4 neutral themes | 2/2 passed | **PASS** |
+| Viewport math tests (Phase 5) | `src/utils/viewport.test.ts` | Zoom clamping, Fit/100%, exact `screenToCanvas`/`canvasToScreen` inverses, anchor-stationary cursor zoom, ruler steps | 5/5 passed | **PASS** |
+| Drawing engine tests (Phase 6) | `src/utils/drawingEngine.test.ts` | Brush size/opacity/smoothing clamping, mouse vs stylus pressure normalization, stabilizer interpolation, dense dab spacing | 4/4 passed | **PASS** |
+| Layer management tests (Phase 7) | `src/utils/layerOps.test.ts` | Layer add, rename, Z-order reorder, duplicate, delete with >=1 guard, visibility & lock draw guards | 2/2 passed | **PASS** |
+| Frame & cel engine tests (Phase 8) | `src/utils/frameOps.test.ts` | Independent per-frame cels, hold/exposure timing & non-overlapping shifts, blank cel hold splitting, duplicate/clear/delete, unsafe non-PNG data URL rejection | 3/3 passed | **PASS** |
+| Storage, Recent Library & security tests (Phase 4) | `src/services/browserStorage.test.ts` | Save/reopen roundtrip, recovery lifecycle, preferences clamping, recent projects index, missing-file detection, rename, unsafe thumbnail stripping, prototype-pollution (`__proto__`, `constructor`, `toString`) blocking | 6/6 passed | **PASS** |
+| Live browser E2E & visual audit (Playwright Chromium, 1440×900) | `playwright-cli` Rounds 1 & 2 | Honest empty Project Library -> HD 720p preset -> live cursor coords -> Zoom In/Fit -> real Brush stroke pixel change -> Undo/Redo -> Eraser -> Add Layer 2 -> draw blue stroke -> Lock Layer 2 draw block toast -> Layer reorder -> Frame 2 distinct emerald stroke -> Hold +1 (2f) -> Duplicate Cel (F4) -> Studio Dark, Neutral Mid-Gray, Paper Light themes -> Save with real thumbnail -> full page reload -> inline Rename ("Hero Walk Cycle") -> Reopen with Layer 2 intact -> Document hex draft edit (`#F0F0F0`) -> Shortcuts dialog categories -> Round 2 verification of unclipped `Clear Cel Artwork` button (`615px < 670px`). | All E2E assertions passed; 0 console errors, 0 page errors | **PASS** |
+| Rust backend unit tests (`schema`, `validation`, `storage`, `recovery`, `preferences`, `recent`) | `cargo test --verbose` | Atomic save, `.bak` backup, PNG data URL validation, recent projects index & rename, recovery, preferences | **Not run locally** (configured in Windows CI) | **Not run** |
 
 ---
 
-## E. Security Audit (Independent Security Officer Review)
+## E. Security Audit & Code Quality Summary
 
-- **Areas Inspected:**
-  - Filesystem access and path handling in `src-tauri/src/project/{storage.rs,recovery.rs,validation.rs}` and `src/utils/projectValidation.ts`.
-  - Tauri v2 capabilities (`src-tauri/capabilities/default.json`) and CSP (`src-tauri/tauri.conf.json`).
-  - Deserialization safety, file size limits, and resource exhaustion bounds.
-  - Frontend XSS/DOM sinks and external network connections.
-  - Dependency vulnerability scan (`bun audit`).
-- **Safeguards Verified & Fixes Applied:**
-  - Enforced `#![forbid(unsafe_code)]` across the Rust backend (`src-tauri/src/lib.rs`).
-  - Tightened `src-tauri/tauri.conf.json` CSP to `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'` and removed external Google Fonts links from `index.html` to enforce strict offline-first zero-network privacy.
-  - Restricted Tauri v2 capabilities strictly to window sizing/title and explicit user-approved `dialog:allow-open` and `dialog:allow-save` (removed unused `dialog:allow-message` and `dialog:allow-confirm`) — no shell execution, no arbitrary `fs:allow-read-all`.
-  - Enforced `.mfproj` extension checks, null-byte rejection, 50 MB file size cap prior to reading into memory, and strict relative-path validation blocking `..`, leading `/` or `\`, control characters, and Windows drive prefixes (`C:`) on all asset references.
-  - Verified zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `window.alert`, or `window.open` calls in `src/`.
-  - Ran `npm audit --audit-level=moderate` against `package-lock.json` and `bun audit`: **0 vulnerabilities found**. Added `npm audit --audit-level=high` gate directly to Windows CI.
-- **Remaining Risks / Checks Not Performed:**
-  - Rust `cargo audit` and runtime Windows file-locking edge cases (e.g., antivirus holding an open handle during atomic `fs::rename`) have not been tested locally due to lack of a Windows/Rust environment in AI Studio.
-  - No claim of complete security is made; security hardening continues every batch through Phase 36.
+- Detailed security findings, root causes, fixes, and PoC verification results are documented in `walkthrough.md`.
+- **Key Security Fixes Verified:** Strict PNG-only data URL enforcement (TS + Rust), null-prototype storage maps blocking `__proto__`/`constructor`/`toString`, pre-read `.mfproj` extension & 50 MB file-size gate in browser file picker, atomic unique-temp-file preference writes in Rust, and zero dependency vulnerabilities (`npm audit`).
+- **Key Bug Fixes & Dead-Code Cleanup Verified:** Fixed continuous-drawing autosave timer reset bug, fixed `RightInspectorPanel` hex color & project name draft editing, guarded single-key shortcuts inside editable inputs & modals, tightened Tool Inspector spacing to eliminate clipping at `1440×900`, and removed unused `ProjectSummary` and `summarize_project` from Rust.
 
 ---
 
-## F. Code Quality Audit
+## F. Windows Verification Status
 
-- **Unused Dependencies Removed:** Removed unused starter dependencies (`@google/genai`, `express`, `dotenv`, `motion`, `autoprefixer`, `@types/express`, and stale `esbuild@0.25.0` which caused `npm ERESOLVE` with `vite@8`) and removed `eslint`/`typescript-eslint` after verifying `typescript-eslint` currently rejects TypeScript 7.0.2 (`tsc --noEmit` strict checking remains active and passing).
-- **Refactors & Fixes Applied During Audit:**
-  - Fixed `ThemePreference` in `src-tauri/src/preferences.rs` to use `#[derive(Default)]` with `#[default]` (`clippy::derivable_impls`) and updated test initialization to struct-update syntax (`clippy::field_reassign_with_default`).
-  - Fixed `rustfmt` ASCIIbetical import ordering and line wrapping across `lib.rs`, `validation.rs`, `storage.rs`, and `recovery.rs`; replaced manual FPS bounds comparison with `(MIN_FPS..=MAX_FPS).contains(...)` (`clippy::manual_range_contains`), replaced redundant closures with `char::is_control` / `std::ffi::OsStr::to_str` / `str::to_ascii_lowercase` (`clippy::redundant_closure`), replaced `.map(...).unwrap_or(false)` with `.is_some_and(...)`, and flattened nested `if let` blocks for `cargo clippy --all-targets -- -D warnings`.
-  - Fixed GitHub Actions Windows workflow reliability: added `package-lock.json` lockfile presence check, pinned `cache-dependency-path: package-lock.json`, fixed `Swatinem/rust-cache@v2` `workspaces: "src-tauri -> target"`, wrapped all PowerShell steps with `$ErrorActionPreference = "Continue"`, `2>&1 | Tee-Object`, and explicit `$LASTEXITCODE` checks, switched to `npm ci`, added `npm audit --audit-level=high`, and added SHA-256 artifact verification before upload.
-  - Removed internal roadmap batch text from the runtime `LeftWorkspacePanel` footer and improved Status Bar autosave wording (`Autosave ready`).
-- **UI Theme UX Research Summary:** Researched creative desktop software theme ergonomics and user satisfaction (Blender, Clip Studio Paint, Adobe Creative Cloud, Toon Boom UX studies). Findings confirm that zero-color-cast stepped neutral grays (`Studio Dark`, `Paper Light`, and `Neutral Mid-Gray` ~40–50% luminance) prevent simultaneous contrast distortion and pure-black (`#000000`) halation while keeping the central canvas as the perceptual anchor.
-- **Technical Debt Remaining:**
-  - Re-introduce ESLint/Biome linting once TypeScript 7.0 support lands in `typescript-eslint` (or add Biome in a future batch if desired).
-  - Verify `src-tauri/Cargo.lock` generation and exact `cargo fmt`/`clippy`/`test` compliance on the next GitHub Actions Windows run.
+1. **AI Studio Source & Static Checks:** **PASS** (`tsc --noEmit`, `vite build`, `npm audit` 0 vulnerabilities, 0 unreferenced files, 10 Rust files checked for <=100-char lines/Unix LF/clean whitespace).
+2. **AI Studio Automated & Browser Tests:** **PASS** (32/32 unit & security tests via `npm test`; Playwright Chromium E2E Rounds 1 & 2 passing with 0 console errors).
+3. **GitHub Actions Windows Build (`.github/workflows/windows-build.yml`):** **Pending user push** — push this commit to GitHub to run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm test`, and Tauri v2 Windows NSIS/MSI installer packaging on `windows-latest`.
+4. **Manual Windows Installation & Runtime Testing:** **Not run** — awaiting user download and local Windows verification of the CI-generated executable and installers.
 
 ---
 
-## G. Windows Verification Status
+## G. Remaining Work & Approval Gate
 
-1. **AI Studio Source & Static Checks:** **PASS** (`tsc --noEmit` strict check, `vite build`, `npm audit`, JSON/icon validation, security grep, Rust static `rustfmt`/`clippy` audit).
-2. **AI Studio Automated & Browser Tests:** **PASS** (15/15 frontend unit & persistence tests via `npm test`; Playwright Chromium visual & interactive verification Rounds 1 & 2 with 0 console errors).
-3. **GitHub Actions Windows Build (`.github/workflows/windows-build.yml`):** **Run #1 failed** (`actions/setup-node@v4` missing `package-lock.json`); fixed and audited — awaiting user re-push to GitHub for Run #2.
-4. **Manual Windows Installation & Runtime Testing:** **Not run** — awaiting user download and local Windows testing of the CI-generated executable and NSIS/MSI installers.
-
----
-
-## H. Remaining Work
-
-- **Next Authorised Phases (pending explicit user approval):** Batch 2 — **Phase 4 (Project Manager and Project Library)** and **Phase 5 (Canvas Engine and Viewport Controls)**.
-- **Immediate User Action Before Batch 2:** Review Batch 1 code, manually push to GitHub to run `.github/workflows/windows-build.yml`, verify Rust checks and Windows installer artifacts, test on Windows, and explicitly approve starting Batch 2 (Phases 4–5).
+- **Work Paused After Phase 8:** In strict compliance with the batch-approval roadmap, Phases 9–37 have **not** been started.
+- **Next Phases (Awaiting Explicit User Approval):** Phase 9 (Professional Timeline Interface) and Phase 10 (Onion Skinning and Playback) — or your next authorized phase batch after reviewing Phases 4–8 and verifying the GitHub Actions Windows CI build.

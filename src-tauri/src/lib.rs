@@ -6,11 +6,15 @@ pub mod project;
 
 use error::AppError;
 use preferences::{AppPreferences, load_preferences_from_dir, save_preferences_to_dir};
+use project::recent::{
+    RecentProjectEntry, RecordRecentProjectInput, list_recent_projects, record_recent_project,
+    remove_recent_project, rename_recent_project,
+};
 use project::recovery::{
     RecoveryEntry, discard_recovery_snapshot, list_recovery_snapshots, restore_recovery_snapshot,
     write_recovery_snapshot,
 };
-use project::schema::{CreateProjectInput, ProjectDocument, ProjectSummary};
+use project::schema::{CreateProjectInput, ProjectDocument};
 use project::storage::{
     OpenProjectResponse, SaveProjectResponse, create_project_document, open_project_file,
     save_project_file,
@@ -110,9 +114,27 @@ fn save_preferences(preferences: AppPreferences) -> Result<AppPreferences, AppEr
 }
 
 #[tauri::command]
-fn summarize_project(document: ProjectDocument) -> Result<ProjectSummary, AppError> {
-    project::validation::validate_project(&document)?;
-    Ok(ProjectSummary::from(&document))
+fn list_recent() -> Result<Vec<RecentProjectEntry>, AppError> {
+    let root = app_data_root()?;
+    list_recent_projects(&root)
+}
+
+#[tauri::command]
+fn record_recent(input: RecordRecentProjectInput) -> Result<Vec<RecentProjectEntry>, AppError> {
+    let root = app_data_root()?;
+    record_recent_project(&root, input)
+}
+
+#[tauri::command]
+fn remove_recent(path: String) -> Result<Vec<RecentProjectEntry>, AppError> {
+    let root = app_data_root()?;
+    remove_recent_project(&root, &path)
+}
+
+#[tauri::command]
+fn rename_recent(path: String, new_name: String) -> Result<Vec<RecentProjectEntry>, AppError> {
+    let root = app_data_root()?;
+    rename_recent_project(&root, &path, &new_name)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -130,7 +152,10 @@ pub fn run() {
             discard_recovery,
             load_preferences,
             save_preferences,
-            summarize_project,
+            list_recent,
+            record_recent,
+            remove_recent,
+            rename_recent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MotionForge Studio");

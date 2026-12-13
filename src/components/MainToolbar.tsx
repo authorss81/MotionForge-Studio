@@ -2,6 +2,7 @@ import {
   FilePlus2,
   FolderOpen,
   Grid2x2,
+  LayoutGrid,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -17,11 +18,13 @@ import { THEME_OPTIONS } from '../utils/theme';
 
 interface MainToolbarProps {
   hasProject: boolean;
+  showingProjectManager: boolean;
   isDirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
   layout: WorkspaceLayoutPreferences;
   theme: ThemePreference;
+  onToggleProjectManager: () => void;
   onNewProject: () => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
@@ -39,11 +42,13 @@ interface MainToolbarProps {
 
 export function MainToolbar({
   hasProject,
+  showingProjectManager,
   isDirty,
   canUndo,
   canRedo,
   layout,
   theme,
+  onToggleProjectManager,
   onNewProject,
   onOpenProject,
   onSaveProject,
@@ -68,6 +73,23 @@ export function MainToolbar({
       className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 select-none overflow-x-auto"
     >
       <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onToggleProjectManager}
+          aria-pressed={showingProjectManager}
+          title="Project Library"
+          className={`${iconBtn} ${
+            showingProjectManager
+              ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
+              : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Library</span>
+        </button>
+
+        <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+
         <button
           type="button"
           onClick={onNewProject}

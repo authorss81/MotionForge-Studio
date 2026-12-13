@@ -56,6 +56,8 @@ pub struct CelDocument {
     pub frame_index: u32,
     pub duration_frames: u32,
     pub asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_data_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -176,42 +178,6 @@ pub struct CreateProjectInput {
     pub background_transparent: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectSummary {
-    pub id: String,
-    pub name: String,
-    pub schema_version: u32,
-    pub width: u32,
-    pub height: u32,
-    pub fps: f64,
-    pub scene_count: usize,
-    pub layer_count: usize,
-    pub asset_count: usize,
-    pub updated_at: String,
-}
-
-impl From<&ProjectDocument> for ProjectSummary {
-    fn from(doc: &ProjectDocument) -> Self {
-        let layer_count = doc.scenes.iter().map(|s| s.layers.len()).sum();
-        let asset_count = doc.assets.raster_assets.len()
-            + doc.assets.vector_assets.len()
-            + doc.assets.audio_assets.len();
-        Self {
-            id: doc.id.clone(),
-            name: doc.metadata.name.clone(),
-            schema_version: doc.schema_version,
-            width: doc.settings.width,
-            height: doc.settings.height,
-            fps: doc.settings.fps,
-            scene_count: doc.scenes.len(),
-            layer_count,
-            asset_count,
-            updated_at: doc.metadata.updated_at.clone(),
-        }
-    }
-}
-
 impl ProjectDocument {
     pub fn new(input: CreateProjectInput) -> Self {
         let now = Utc::now().to_rfc3339();
@@ -234,6 +200,7 @@ impl ProjectDocument {
                 frame_index: 1,
                 duration_frames: 1,
                 asset_id: None,
+                image_data_url: None,
             }],
             keyframe_tracks: Vec::new(),
         };

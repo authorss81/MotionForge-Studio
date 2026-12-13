@@ -7,7 +7,7 @@ interface ShortcutsDialogProps {
 }
 
 export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
-  const categories = ['File', 'Edit', 'Workspace', 'Help'] as const;
+  const categories = ['File', 'Edit', 'Tools', 'Viewport', 'Timeline', 'Workspace', 'Help'] as const;
 
   return (
     <Dialog
@@ -15,7 +15,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
       title="Keyboard Shortcuts"
       subtitle="Active shortcuts in MotionForge Studio."
       onClose={onClose}
-      widthClass="max-w-md"
+      widthClass="max-w-lg"
       footer={
         <button
           type="button"

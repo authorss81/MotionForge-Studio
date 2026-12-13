@@ -11,9 +11,8 @@
 | Batch | Phases | Status |
 |---|---|---|
 | Initial (Batch 1) | Phases 1–3 | Implemented (AI Studio verified; Windows CI pending push) |
-| Batch 2 | Phases 4–5 | Not started |
-| Batch 3 | Phases 6–7 | Not started |
-| Batch 4 | Phases 8–9 | Not started |
+| Batch 2 (Authorized 5-Phase Batch) | Phases 4–8 | Implemented (AI Studio verified; Windows CI pending push) |
+| Next Batch (Pending Approval) | Phases 9–10 | Not started |
 | Batch 5 | Phases 10–11 | Not started |
 | Batch 6 | Phases 12–13 | Not started |
 | Batch 7 | Phases 14–15 | Not started |
@@ -78,43 +77,43 @@
 - **Acceptance Criteria:** Projects can be created, saved, and reopened cleanly; invalid files fail safely with clear messages; format supports future phases; automated tests verify save, validation, and recovery.
 
 ## PHASE 4 — Project Manager and Project Library
-- **Status:** Not started
+- **Status:** Implemented (Frontend Project Library, presets, real rendered thumbnails, inline rename, remove, missing-file detection, and browser/unit tests verified in AI Studio; Rust `recent.rs` unit tests pending GitHub Actions Windows runner)
 - **Dependencies:** Phase 3
 - **Purpose:** Manage recent projects, creation presets, renaming, project locations, thumbnails, and missing-file detection.
 - **Tasks:** Recent projects registry, create-project launcher screen, open-project browser, project info inspector, real thumbnails, rename/remove from recents, missing-file detection, pre-open validation.
-- **Deliverables:** Project manager view and recent-projects backend index.
+- **Deliverables:** Project manager view (`src/components/ProjectManagerView.tsx`), recent-projects Rust backend (`src-tauri/src/project/recent.rs`), and browser storage index (`src/services/browserStorage.ts`).
 - **Acceptance Criteria:** All project library actions operate on real files; missing files handled gracefully; no fabricated sample projects presented as user files.
 
 ## PHASE 5 — Canvas Engine and Viewport Controls
-- **Status:** Not started
+- **Status:** Verified (Viewport zoom/pan/fit/100%/center, wheel zoom-around-cursor, DPR scaling, zoom-adaptive rulers, pixel grid at >=600%, exact screen-to-canvas transforms, live cursor coordinates, backdrop modes, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 2, Phase 3
 - **Purpose:** Deliver accurate 2D viewport navigation (zoom, pan, fit, 100% actual size, centering, high-DPI rendering, and screen-to-canvas coordinate transforms).
 - **Tasks:** Viewport state machine, zoom/pan controls, fit-to-view, 1:1 view, centering, pointer coordinate conversion, canvas background modes, boundary frame, DPR scaling, resource cleanup.
-- **Deliverables:** Canvas viewport engine and coordinate transform math with unit tests.
+- **Deliverables:** Canvas viewport engine (`src/utils/viewport.ts`), stage renderer (`src/components/CanvasStage.tsx`), and coordinate transform math unit tests (`src/utils/viewport.test.ts`).
 - **Acceptance Criteria:** Smooth zoom/pan navigation; exact pointer coordinate mapping across zoom/pan levels; resizing never corrupts document state.
 
 ## PHASE 6 — Core Brush and Drawing Tools
-- **Status:** Not started
+- **Status:** Verified (Brush, Pencil, Eraser, Hand tools; size, opacity, color, 8 ink swatches, stabilizer smoothing, PointerEvent pressure sensitivity, dab interpolation, Escape stroke cancellation, locked/hidden layer protection, stroke Undo/Redo, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 5
 - **Purpose:** Implement responsive Canvas 2D raster drawing with pencil, basic brush, eraser, pressure input, smoothing, and stroke undo/redo.
 - **Tasks:** Pencil, brush, eraser engines; size, opacity, color controls; PointerEvent pressure support; stroke interpolation/smoothing; tool selection & active indicator; stroke cancellation; undo/redo integration.
-- **Deliverables:** Core raster drawing engine and tool property controls.
+- **Deliverables:** Core raster drawing engine (`src/utils/drawingEngine.ts`), tool rail (`src/components/ToolRail.tsx`), Tool Inspector tab (`src/components/RightInspectorPanel.tsx`), and unit tests (`src/utils/drawingEngine.test.ts`).
 - **Acceptance Criteria:** Real strokes render accurately; controls change output; drawing stays responsive; undo/redo cleanly restores canvas pixels.
 
 ## PHASE 7 — Raster Layers and Layer Management
-- **Status:** Not started
+- **Status:** Verified (Multi-layer raster CRUD: add, delete with >=1 guard, rename, duplicate, Z-order reorder up/down, visibility toggle, lock toggle, opacity slider, live miniature cel thumbnails, Z-order Canvas 2D compositor, `.mfproj` persistence, Undo/Redo, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 6
 - **Purpose:** Multi-layer raster compositing with add, delete, rename, reorder, visibility, lock, opacity, thumbnails, persistence, and undo/redo.
 - **Tasks:** Layer stack model, add/delete/rename/select/reorder, visibility & lock enforcement, layer opacity, live thumbnails, layer persistence in `.mfproj`, undo/redo.
-- **Deliverables:** Layer manager panel and multi-layer Canvas 2D compositor.
+- **Deliverables:** Layer operations module (`src/utils/layerOps.ts`), Layer Manager panel (`src/components/LeftWorkspacePanel.tsx`), Z-order Canvas 2D compositor (`src/components/CanvasStage.tsx`, `src/utils/compositor.ts`), and unit tests (`src/utils/layerOps.test.ts`).
 - **Acceptance Criteria:** Layers composite in exact Z-order; locked/hidden layers prevent edits; layer stacks persist across reload.
 
 ## PHASE 8 — Frame-by-Frame Animation Engine
-- **Status:** Not started
+- **Status:** Verified (Per-frame independent cels, create blank cel with clean hold splitting, duplicate cel without clobbering, delete cel, cel hold/exposure timing +1/-1 with automatic non-overlapping shift, clear cel artwork, frame transport, `.mfproj` persistence, Undo/Redo, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 7
 - **Purpose:** Frame and cel data model allowing independent drawings per frame and cel timing.
 - **Tasks:** Frame/cel model, create/delete/duplicate/select frames, blank frames, per-frame raster storage, cel hold/exposure timing, frame navigation, persistence, undo/redo.
-- **Deliverables:** Frame/cel engine and per-frame raster storage.
+- **Deliverables:** Frame/cel engine (`src/utils/frameOps.ts`), interactive cel controls in `src/components/TimelineFrameworkPanel.tsx`, and unit tests (`src/utils/frameOps.test.ts`).
 - **Acceptance Criteria:** Distinct frames maintain independent artwork; editing one frame never clobbers unrelated frames; frames persist cleanly.
 
 ## PHASE 9 — Professional Timeline Interface

@@ -97,3 +97,55 @@ test('rejects invalid .mfproj file text without corrupting existing storage', ()
     service.openProjectFromRawText(JSON.stringify({ format: 'wrong' }), 'wrong.mfproj'),
   );
 });
+
+test('tracks recent projects, detects missing files, renames cleanly, and strips unsafe thumbnails', () => {
+  const service = new BrowserLocalStorageService(createMemoryStorage());
+  const doc = service.createProject({
+    name: 'Library Study',
+    width: 1280,
+    height: 720,
+    fps: 24,
+    totalFrames: 24,
+    backgroundColor: '#FFFFFF',
+    backgroundTransparent: false,
+  });
+  const saved = service.saveProject(doc, null);
+
+  const recents = service.recordRecentProject({
+    id: doc.id,
+    name: doc.metadata.name,
+    path: saved.path,
+    width: doc.settings.width,
+    height: doc.settings.height,
+    fps: doc.settings.fps,
+    totalFrames: doc.settings.totalFrames,
+    layerCount: 1,
+    updatedAt: saved.savedAt,
+    byteSize: saved.byteSize,
+    thumbnailDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+  });
+
+  assert.equal(recents.length, 1);
+  assert.equal(recents[0]?.exists, true);
+  assert.equal(recents[0]?.thumbnailDataUrl, null);
+
+  const renamed = service.renameRecentProject(saved.path, 'Library Study v2');
+  assert.equal(renamed[0]?.name, 'Library Study v2');
+  assert.equal(service.openSavedProjectByPath(saved.path).document.metadata.name, 'Library Study v2');
+
+  // Deleting underlying saved project causes missing-file detection cleanly
+  service.deleteSavedProjectByPath(saved.path);
+  const afterMissing = service.listRecentProjects();
+  assert.equal(afterMissing[0]?.exists, false);
+
+  const afterRemove = service.removeRecentProject(saved.path);
+  assert.equal(afterRemove.length, 0);
+});
+
+test('blocks prototype-pollution property keys in saved and recovery stores', () => {
+  const service = new BrowserLocalStorageService(createMemoryStorage());
+  assert.throws(() => service.openSavedProjectByPath('toString'));
+  assert.throws(() => service.openSavedProjectByPath('__proto__'));
+  assert.throws(() => service.restoreRecovery('__proto__'));
+  assert.throws(() => service.restoreRecovery('constructor'));
+});

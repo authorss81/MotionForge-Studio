@@ -18,6 +18,8 @@ export const MAX_LAYERS_PER_SCENE = 500;
 export const MAX_NAME_LEN = 160;
 export const MAX_DESCRIPTION_LEN = 2000;
 export const MAX_PROJECT_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_CEL_IMAGE_DATA_BYTES = 12 * 1024 * 1024;
+export const MAX_THUMBNAIL_DATA_BYTES = 512 * 1024;
 
 export interface ProjectPreset {
   id: string;
@@ -44,6 +46,8 @@ export interface ValidationResult {
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const BASE64_DATA_RE = /^[A-Za-z0-9+/=]+$/;
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 
 export function isValidHexColor(value: string): boolean {
   return HEX_COLOR_RE.test(value);
@@ -51,6 +55,17 @@ export function isValidHexColor(value: string): boolean {
 
 export function isSafeId(id: string): boolean {
   return SAFE_ID_RE.test(id);
+}
+
+export function isValidPngDataUrl(value: unknown, maxBytes = MAX_CEL_IMAGE_DATA_BYTES): value is string {
+  if (typeof value !== 'string' || value.length > maxBytes) {
+    return false;
+  }
+  if (!value.startsWith(PNG_DATA_URL_PREFIX)) {
+    return false;
+  }
+  const payload = value.slice(PNG_DATA_URL_PREFIX.length);
+  return payload.length > 0 && BASE64_DATA_RE.test(payload);
 }
 
 export function validateRelativeAssetPath(path: string): string | null {
@@ -263,6 +278,42 @@ export function validateProjectDocument(raw: unknown): ValidationResult {
         if (!Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1) {
           errors.push(`Layer "${layer.name}" opacity must be between 0 and 1.`);
         }
+        if (!Array.isArray(layer.cels)) {
+          errors.push(`Layer "${layer.name}" has an invalid cel list.`);
+        } else {
+          const celIds = new Set<string>();
+          for (const cel of layer.cels) {
+            if (!cel || typeof cel !== 'object' || typeof cel.id !== 'string' || !isSafeId(cel.id)) {
+              errors.push(`Layer "${layer.name}" contains a cel with an invalid ID.`);
+              continue;
+            }
+            if (celIds.has(cel.id)) {
+              errors.push(`Duplicate cel ID "${cel.id}" in layer "${layer.name}".`);
+            }
+            celIds.add(cel.id);
+            if (
+              !Number.isInteger(cel.frameIndex) ||
+              cel.frameIndex < MIN_TOTAL_FRAMES ||
+              cel.frameIndex > MAX_TOTAL_FRAMES
+            ) {
+              errors.push(`Cel "${cel.id}" has an out-of-bounds frame index.`);
+            }
+            if (
+              !Number.isInteger(cel.durationFrames) ||
+              cel.durationFrames < MIN_TOTAL_FRAMES ||
+              cel.durationFrames > MAX_TOTAL_FRAMES
+            ) {
+              errors.push(`Cel "${cel.id}" must have a duration of at least 1 frame.`);
+            }
+            if (
+              cel.imageDataUrl !== undefined &&
+              cel.imageDataUrl !== null &&
+              !isValidPngDataUrl(cel.imageDataUrl, MAX_CEL_IMAGE_DATA_BYTES)
+            ) {
+              errors.push(`Cel "${cel.id}" contains invalid or unsupported embedded image data.`);
+            }
+          }
+        }
       }
     }
 
@@ -425,7 +476,7 @@ export function formatTimecode(frame: number, fps: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}:${String(remFrames).padStart(2, '0')}`;
 }
 
-function generateId(prefix: string): string {
+export function generateId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}_${crypto.randomUUID()}`;
   }

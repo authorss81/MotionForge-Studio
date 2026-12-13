@@ -21,10 +21,12 @@ interface MenuGroup {
 
 interface MenuBarProps {
   hasProject: boolean;
+  canDeleteLayer: boolean;
   canUndo: boolean;
   canRedo: boolean;
   layout: WorkspaceLayoutPreferences;
   theme: ThemePreference;
+  onOpenProjectLibrary: () => void;
   onNewProject: () => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
@@ -32,6 +34,14 @@ interface MenuBarProps {
   onCloseProject: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onAddLayer: () => void;
+  onDuplicateLayer: () => void;
+  onDeleteLayer: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onFitView: () => void;
+  onActualSize: () => void;
+  onCenterCanvas: () => void;
   onOpenPreferences: () => void;
   onToggleLeftPanel: () => void;
   onToggleRightPanel: () => void;
@@ -76,8 +86,20 @@ export function MenuBar(props: MenuBarProps) {
       id: 'file',
       label: 'File',
       items: [
+        {
+          id: 'library',
+          label: 'Project Library…',
+          onSelect: props.onOpenProjectLibrary,
+          dividerAfter: true,
+        },
         { id: 'new', label: 'New Project…', shortcut: 'Ctrl+N', onSelect: props.onNewProject },
-        { id: 'open', label: 'Open Project…', shortcut: 'Ctrl+O', onSelect: props.onOpenProject, dividerAfter: true },
+        {
+          id: 'open',
+          label: 'Open Project…',
+          shortcut: 'Ctrl+O',
+          onSelect: props.onOpenProject,
+          dividerAfter: true,
+        },
         {
           id: 'save',
           label: 'Save Project',
@@ -136,12 +158,72 @@ export function MenuBar(props: MenuBarProps) {
       ],
     },
     {
+      id: 'layer',
+      label: 'Layer',
+      items: [
+        {
+          id: 'addLayer',
+          label: 'New Raster Layer',
+          disabled: !props.hasProject,
+          onSelect: props.onAddLayer,
+        },
+        {
+          id: 'dupLayer',
+          label: 'Duplicate Active Layer',
+          disabled: !props.hasProject,
+          onSelect: props.onDuplicateLayer,
+          dividerAfter: true,
+        },
+        {
+          id: 'delLayer',
+          label: 'Delete Active Layer',
+          disabled: !props.hasProject || !props.canDeleteLayer,
+          onSelect: props.onDeleteLayer,
+        },
+      ],
+    },
+    {
       id: 'view',
       label: 'View',
       items: [
         {
+          id: 'zoomIn',
+          label: 'Zoom In',
+          shortcut: 'Ctrl+=',
+          disabled: !props.hasProject,
+          onSelect: props.onZoomIn,
+        },
+        {
+          id: 'zoomOut',
+          label: 'Zoom Out',
+          shortcut: 'Ctrl+-',
+          disabled: !props.hasProject,
+          onSelect: props.onZoomOut,
+        },
+        {
+          id: 'fitView',
+          label: 'Fit Canvas to View',
+          shortcut: 'Ctrl+0',
+          disabled: !props.hasProject,
+          onSelect: props.onFitView,
+        },
+        {
+          id: 'actualSize',
+          label: 'Actual Size (100%)',
+          shortcut: 'Shift+1',
+          disabled: !props.hasProject,
+          onSelect: props.onActualSize,
+        },
+        {
+          id: 'centerCanvas',
+          label: 'Center Canvas',
+          disabled: !props.hasProject,
+          onSelect: props.onCenterCanvas,
+          dividerAfter: true,
+        },
+        {
           id: 'left',
-          label: 'Workspace Panel',
+          label: 'Layers & Recovery Panel',
           shortcut: 'Ctrl+1',
           checked: props.layout.leftPanelVisible,
           onSelect: props.onToggleLeftPanel,

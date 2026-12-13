@@ -108,3 +108,21 @@ test('formats frame timecodes and sanitizes file names accurately', () => {
   assert.equal(sanitizeFileName('My Scene / Shot #1!'), 'My_Scene_Shot_1');
   assert.equal(sanitizeFileName('   '), 'untitled_project');
 });
+
+test('rejects unsafe non-PNG data URLs embedded in cels', () => {
+  const doc = createProjectDocument({
+    name: 'Cel Security Check',
+    width: 640,
+    height: 480,
+    fps: 12,
+    totalFrames: 12,
+    backgroundColor: '#FFFFFF',
+    backgroundTransparent: false,
+  });
+  doc.scenes[0]!.layers[0]!.cels[0]!.imageDataUrl =
+    'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+';
+
+  const check = validateProjectDocument(doc);
+  assert.equal(check.valid, false);
+  assert.ok(check.errors.some((e) => e.includes('embedded image data')));
+});

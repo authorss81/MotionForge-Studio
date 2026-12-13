@@ -1,7 +1,7 @@
 use crate::error::AppError;
+use crate::project::storage::atomic_write_bytes;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::Path;
 
 const PREFERENCES_FILENAME: &str = "preferences.json";
@@ -134,14 +134,7 @@ pub fn save_preferences_to_dir(
         .map_err(|err| AppError::internal(format!("Failed to serialize preferences: {err}")))?;
 
     let target = config_dir.join(PREFERENCES_FILENAME);
-    let temp = config_dir.join(format!("{PREFERENCES_FILENAME}.tmp"));
-
-    {
-        let mut file = File::create(&temp)?;
-        file.write_all(payload.as_bytes())?;
-        file.sync_all()?;
-    }
-    fs::rename(&temp, &target)?;
+    atomic_write_bytes(&target, payload.as_bytes())?;
     Ok(sanitized)
 }
 

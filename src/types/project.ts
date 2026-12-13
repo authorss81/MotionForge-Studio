@@ -30,6 +30,7 @@ export interface CelDocument {
   frameIndex: number;
   durationFrames: number;
   assetId: string | null;
+  imageDataUrl?: string | null;
 }
 
 export interface KeyframeDocument {
@@ -138,6 +139,36 @@ export interface RecoveryEntry {
   sourcePath: string | null;
   savedAt: string;
   byteSize: number;
+}
+
+export interface RecentProjectEntry {
+  id: string;
+  name: string;
+  path: string;
+  width: number;
+  height: number;
+  fps: number;
+  totalFrames: number;
+  layerCount: number;
+  updatedAt: string;
+  lastOpenedAt: string;
+  exists: boolean;
+  byteSize: number;
+  thumbnailDataUrl?: string | null;
+}
+
+export interface RecordRecentProjectInput {
+  id: string;
+  name: string;
+  path: string;
+  width: number;
+  height: number;
+  fps: number;
+  totalFrames: number;
+  layerCount: number;
+  updatedAt: string;
+  byteSize: number;
+  thumbnailDataUrl?: string | null;
 }
 
 export interface AppInfo {

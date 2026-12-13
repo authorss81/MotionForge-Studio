@@ -9,6 +9,8 @@ import {
   type CreateProjectInput,
   type OpenProjectResponse,
   type ProjectDocument,
+  type RecentProjectEntry,
+  type RecordRecentProjectInput,
   type RecoveryEntry,
   type SaveProjectResponse,
 } from '../types/project';
@@ -111,6 +113,17 @@ export async function openProjectWithDialog(): Promise<OpenProjectResponse | nul
   return null;
 }
 
+export async function openProjectByPath(path: string): Promise<OpenProjectResponse> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<OpenProjectResponse>('open_project', { path });
+    } catch (err) {
+      throw normalizeError(err);
+    }
+  }
+  return browserService.openSavedProjectByPath(path);
+}
+
 export async function openProjectFromText(
   rawText: string,
   fileName: string | null,
@@ -157,12 +170,63 @@ export async function saveProject(
 
   const saved = browserService.saveProject(
     document,
-    forceSaveAs ? `${sanitizeFileName(document.metadata.name)}.${PROJECT_FILE_EXTENSION}` : currentPath,
+    forceSaveAs
+      ? `${sanitizeFileName(document.metadata.name)}.${PROJECT_FILE_EXTENSION}`
+      : currentPath,
   );
   if (downloadCopyInBrowser || forceSaveAs) {
     triggerProjectFileDownload(saved.document, saved.path);
   }
   return saved;
+}
+
+export async function listRecentProjects(): Promise<RecentProjectEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<RecentProjectEntry[]>('list_recent');
+    } catch (err) {
+      throw normalizeError(err);
+    }
+  }
+  return browserService.listRecentProjects();
+}
+
+export async function recordRecentProject(
+  input: RecordRecentProjectInput,
+): Promise<RecentProjectEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<RecentProjectEntry[]>('record_recent', { input });
+    } catch (err) {
+      throw normalizeError(err);
+    }
+  }
+  return browserService.recordRecentProject(input);
+}
+
+export async function removeRecentProject(path: string): Promise<RecentProjectEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<RecentProjectEntry[]>('remove_recent', { path });
+    } catch (err) {
+      throw normalizeError(err);
+    }
+  }
+  return browserService.removeRecentProject(path);
+}
+
+export async function renameRecentProject(
+  path: string,
+  newName: string,
+): Promise<RecentProjectEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<RecentProjectEntry[]>('rename_recent', { path, newName });
+    } catch (err) {
+      throw normalizeError(err);
+    }
+  }
+  return browserService.renameRecentProject(path, newName);
 }
 
 export async function writeAutosave(
