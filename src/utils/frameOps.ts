@@ -26,7 +26,7 @@ export function countArtworkCels(doc: ProjectDocument): number {
   let count = 0;
   for (const layer of scene.layers) {
     for (const cel of layer.cels) {
-      if (cel.imageDataUrl) {
+      if (cel.imageDataUrl || (cel.vectorShapes && cel.vectorShapes.length > 0)) {
         count += 1;
       }
     }
@@ -190,6 +190,19 @@ export function duplicateCelAtFrame(
         durationFrames: 1,
         assetId: sourceCel?.assetId ?? null,
         imageDataUrl: sourceCel?.imageDataUrl ?? null,
+        ...(sourceCel?.vectorShapes
+          ? {
+              vectorShapes: sourceCel.vectorShapes.map((s) => ({
+                ...s,
+                id: generateId('vshape'),
+                nodes: s.nodes.map((n) => ({
+                  ...n,
+                  inHandle: n.inHandle ? { ...n.inHandle } : null,
+                  outHandle: n.outHandle ? { ...n.outHandle } : null,
+                })),
+              })),
+            }
+          : {}),
       });
       return shifted;
     },
@@ -301,7 +314,14 @@ export function clearCelImage(
   layerId: string,
   frame: number,
 ): ProjectDocument {
-  return updateCelImage(doc, layerId, frame, null);
+  const clampedFrame = Math.max(1, Math.min(doc.settings.totalFrames, Math.floor(frame)));
+  return updateLayerCels(doc, layerId, (cels) =>
+    cels.map((cel) =>
+      clampedFrame >= cel.frameIndex && clampedFrame < cel.frameIndex + cel.durationFrames
+        ? { ...cel, imageDataUrl: null, ...(cel.vectorShapes ? { vectorShapes: [] } : {}) }
+        : cel,
+    ),
+  );
 }
 
 export function stepFrame(doc: ProjectDocument, delta: number): ProjectDocument {
@@ -365,7 +385,9 @@ export function clearCelsInRange(
     cels.map((cel) => {
       const celEnd = cel.frameIndex + cel.durationFrames - 1;
       const overlaps = cel.frameIndex <= range.end && celEnd >= range.start;
-      return overlaps ? { ...cel, imageDataUrl: null } : cel;
+      return overlaps
+        ? { ...cel, imageDataUrl: null, ...(cel.vectorShapes ? { vectorShapes: [] } : {}) }
+        : cel;
     }),
   );
 }
@@ -383,4 +405,85 @@ export function deleteCelsInRange(
       return celEnd < range.start || cel.frameIndex > range.end;
     }),
   );
+}
+
+export function setCelMarker(
+  doc: ProjectDocument,
+  layerId: string,
+  frame: number,
+  marker: 'none' | 'key' | 'breakdown' | 'inbetween',
+): ProjectDocument {
+  const clampedFrame = Math.max(1, Math.min(doc.settings.totalFrames, Math.floor(frame)));
+  return updateLayerCels(doc, layerId, (cels) => {
+    const existing = cels.find(
+      (cel) => clampedFrame >= cel.frameIndex && clampedFrame < cel.frameIndex + cel.durationFrames,
+    );
+    if (!existing) {
+      return cels;
+    }
+    return cels.map((cel) =>
+      cel.id === existing.id
+        ? { ...cel, marker: marker === 'none' ? undefined : marker }
+        : cel,
+    );
+  });
+}
+
+export function findPrevDrawnFrame(layer: LayerDocument | null, currentFrame: number): number | null {
+  if (!layer || layer.cels.length === 0) return null;
+  const starts = layer.cels
+    .map((c) => c.frameIndex)
+    .filter((f) => f < currentFrame)
+    .sort((a, b) => b - a);
+  return starts[0] ?? null;
+}
+
+export function findNextDrawnFrame(layer: LayerDocument | null, currentFrame: number): number | null {
+  if (!layer || layer.cels.length === 0) return null;
+  const starts = layer.cels
+    .map((c) => c.frameIndex)
+    .filter((f) => f > currentFrame)
+    .sort((a, b) => a - b);
+  return starts[0] ?? null;
+}
+
+/**
+ * Classic 2D animation timing helper ("Expose on 2s"): sets every cel in the layer
+ * to a 2-frame hold packed sequentially starting from frame 1 (expanding timeline if needed).
+ */
+export function exposeLayerOnTwos(doc: ProjectDocument, layerId: string): ProjectDocument {
+  const scene = getActiveScene(doc);
+  const layer = scene.layers.find((item) => item.id === layerId);
+  if (!layer || layer.cels.length === 0) {
+    return doc;
+  }
+
+  const sorted = [...layer.cels].sort((a, b) => a.frameIndex - b.frameIndex);
+  const requiredFrames = Math.min(MAX_TOTAL_FRAMES, sorted.length * 2);
+  const nextTotalFrames = Math.max(doc.settings.totalFrames, requiredFrames);
+
+  const baseDoc: ProjectDocument =
+    nextTotalFrames !== doc.settings.totalFrames
+      ? {
+          ...doc,
+          settings: { ...doc.settings, totalFrames: nextTotalFrames },
+          scenes: doc.scenes.map((s) =>
+            s.id === scene.id ? { ...s, durationFrames: nextTotalFrames } : s,
+          ),
+        }
+      : doc;
+
+  return updateLayerCels(baseDoc, layerId, (cels) => {
+    const ordered = [...cels].sort((a, b) => a.frameIndex - b.frameIndex);
+    let cursor = 1;
+    return ordered.map((cel) => {
+      const next: CelDocument = {
+        ...cel,
+        frameIndex: cursor,
+        durationFrames: 2,
+      };
+      cursor += 2;
+      return next;
+    });
+  });
 }

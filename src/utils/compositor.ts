@@ -1,8 +1,10 @@
 import type { ProjectDocument } from '../types/project';
 import { blendModeToCanvasComposite } from './drawingEngine';
 import { getCelAtFrame } from './frameOps';
+import { evaluateLayerTransformAtFrame, isIdentityTransform } from './keyframeEngine';
 import { getActiveScene } from './layerOps';
 import { MAX_THUMBNAIL_DATA_BYTES, isValidPngDataUrl } from './projectValidation';
+import { renderVectorShapesOnContext } from './vectorEngine';
 
 export function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -61,19 +63,38 @@ export async function renderProjectThumbnail(
       continue;
     }
     const cel = getCelAtFrame(layer, frame);
-    if (!cel?.imageDataUrl || !isValidPngDataUrl(cel.imageDataUrl)) {
-      continue;
+    if (!cel) continue;
+
+    const kf = evaluateLayerTransformAtFrame(layer, frame);
+    const effectiveOpacity = layer.opacity * (kf.opacity / 100);
+    if (effectiveOpacity <= 0) continue;
+
+    ctx.save();
+    ctx.globalAlpha = effectiveOpacity;
+    ctx.globalCompositeOperation = blendModeToCanvasComposite(layer.blendMode);
+
+    if (!isIdentityTransform(kf)) {
+      const cx = thumbW * 0.5;
+      const cy = thumbH * 0.5;
+      ctx.translate(cx + kf.positionX * scale, cy + kf.positionY * scale);
+      if (kf.rotation !== 0) {
+        ctx.rotate((kf.rotation * Math.PI) / 180);
+      }
+      ctx.scale(kf.scaleX / 100, kf.scaleY / 100);
+      ctx.translate(-cx, -cy);
     }
-    try {
-      const img = await loadImageElement(cel.imageDataUrl);
-      ctx.save();
-      ctx.globalAlpha = layer.opacity;
-      ctx.globalCompositeOperation = blendModeToCanvasComposite(layer.blendMode);
-      ctx.drawImage(img, 0, 0, thumbW, thumbH);
-      ctx.restore();
-    } catch {
-      // Skip unreadable cel image safely
+
+    if (layer.kind === 'vector' && cel.vectorShapes && cel.vectorShapes.length > 0) {
+      renderVectorShapesOnContext(ctx, cel.vectorShapes, scale);
+    } else if (cel.imageDataUrl && isValidPngDataUrl(cel.imageDataUrl)) {
+      try {
+        const img = await loadImageElement(cel.imageDataUrl);
+        ctx.drawImage(img, 0, 0, thumbW, thumbH);
+      } catch {
+        // Skip unreadable cel image safely
+      }
     }
+    ctx.restore();
   }
 
   const dataUrl = canvas.toDataURL('image/png');

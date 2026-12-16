@@ -24,17 +24,29 @@ export function getActiveLayer(doc: ProjectDocument): LayerDocument | null {
   return scene.layers[scene.layers.length - 1] ?? null;
 }
 
-export function canEditLayer(layer: LayerDocument | null): { editable: boolean; reason?: string } {
+export function canEditLayer(
+  layer: LayerDocument | null,
+  tool?: string,
+): { editable: boolean; reason?: string } {
   if (!layer) {
     return { editable: false, reason: 'No active layer is selected.' };
   }
   if (layer.locked) {
-    return { editable: false, reason: `Layer "${layer.name}" is locked. Unlock it to draw.` };
+    return { editable: false, reason: `Layer "${layer.name}" is locked. Unlock it to edit.` };
   }
   if (!layer.visible) {
-    return { editable: false, reason: `Layer "${layer.name}" is hidden. Show it to draw.` };
+    return { editable: false, reason: `Layer "${layer.name}" is hidden. Show it to edit.` };
   }
-  if (layer.kind !== 'raster') {
+  const isVectorTool =
+    tool === 'vector-pen' || tool === 'vector-node' || tool === 'vector-intersect-eraser';
+  const allowsVectorLayer = isVectorTool || tool === 'shape';
+  if (isVectorTool && layer.kind !== 'vector') {
+    return {
+      editable: false,
+      reason: `Layer "${layer.name}" is a ${layer.kind} layer. Select or add a Vector layer first.`,
+    };
+  }
+  if (!allowsVectorLayer && layer.kind !== 'raster') {
     return {
       editable: false,
       reason: `Layer "${layer.name}" is a ${layer.kind} layer and cannot accept raster strokes.`,
@@ -67,20 +79,33 @@ function updateActiveScene(
 }
 
 export function addRasterLayer(doc: ProjectDocument, customName?: string): ProjectDocument {
+  return addTypedLayer(doc, 'raster', customName);
+}
+
+export function addVectorLayer(doc: ProjectDocument, customName?: string): ProjectDocument {
+  return addTypedLayer(doc, 'vector', customName);
+}
+
+function addTypedLayer(
+  doc: ProjectDocument,
+  kind: 'raster' | 'vector',
+  customName?: string,
+): ProjectDocument {
   const scene = getActiveScene(doc);
   if (scene.layers.length >= MAX_LAYERS_PER_SCENE) {
     return doc;
   }
 
   const nextNum = scene.layers.length + 1;
-  const name = (customName ?? `Layer ${nextNum}`).trim().slice(0, MAX_NAME_LEN) || `Layer ${nextNum}`;
+  const fallbackName = kind === 'vector' ? `Vector ${nextNum}` : `Layer ${nextNum}`;
+  const name = (customName ?? fallbackName).trim().slice(0, MAX_NAME_LEN) || fallbackName;
   const newLayerId = generateId('layer');
   const startFrame = Math.max(1, Math.min(doc.settings.totalFrames, doc.timeline.currentFrame));
 
   const newLayer: LayerDocument = {
     id: newLayerId,
     name,
-    kind: 'raster',
+    kind,
     visible: true,
     locked: false,
     opacity: 1,
@@ -93,6 +118,7 @@ export function addRasterLayer(doc: ProjectDocument, customName?: string): Proje
         durationFrames: 1,
         assetId: null,
         imageDataUrl: null,
+        ...(kind === 'vector' ? { vectorShapes: [] } : {}),
       },
     ],
     keyframeTracks: [],
@@ -238,6 +264,19 @@ export function duplicateLayer(doc: ProjectDocument, layerId: string): ProjectDo
     cels: source.cels.map((cel) => ({
       ...cel,
       id: generateId('cel'),
+      ...(cel.vectorShapes
+        ? {
+            vectorShapes: cel.vectorShapes.map((shape) => ({
+              ...shape,
+              id: generateId('vshape'),
+              nodes: shape.nodes.map((n) => ({
+                ...n,
+                inHandle: n.inHandle ? { ...n.inHandle } : null,
+                outHandle: n.outHandle ? { ...n.outHandle } : null,
+              })),
+            })),
+          }
+        : {}),
     })),
     keyframeTracks: source.keyframeTracks.map((track) => ({
       ...track,
@@ -253,4 +292,62 @@ export function duplicateLayer(doc: ProjectDocument, layerId: string): ProjectDo
     (current) => ({ ...current, layers: nextLayers }),
     copyId,
   );
+}
+
+export const LAYER_COLOR_TAGS: readonly { id: string; label: string; color: string | null }[] = [
+  { id: 'none', label: 'None', color: null },
+  { id: 'cobalt', label: 'Blue (Rough)', color: '#4A88FF' },
+  { id: 'coral', label: 'Red (Key)', color: '#E05A5A' },
+  { id: 'emerald', label: 'Green (BG)', color: '#3EB874' },
+  { id: 'amber', label: 'Amber (FX)', color: '#E8A234' },
+  { id: 'cyan', label: 'Cyan (Clean)', color: '#2FAFD8' },
+  { id: 'slate', label: 'Violet (Ref)', color: '#8E74E6' },
+];
+
+export function setLayerBlendMode(
+  doc: ProjectDocument,
+  layerId: string,
+  blendMode: LayerDocument['blendMode'],
+): ProjectDocument {
+  return updateActiveScene(doc, (scene) => ({
+    ...scene,
+    layers: scene.layers.map((layer) =>
+      layer.id === layerId ? { ...layer, blendMode } : layer,
+    ),
+  }));
+}
+
+export function toggleLayerAlphaLock(doc: ProjectDocument, layerId: string): ProjectDocument {
+  return updateActiveScene(doc, (scene) => ({
+    ...scene,
+    layers: scene.layers.map((layer) =>
+      layer.id === layerId ? { ...layer, alphaLock: !layer.alphaLock } : layer,
+    ),
+  }));
+}
+
+export function toggleLayerReference(doc: ProjectDocument, layerId: string): ProjectDocument {
+  return updateActiveScene(doc, (scene) => ({
+    ...scene,
+    layers: scene.layers.map((layer) =>
+      layer.id === layerId ? { ...layer, isReference: !layer.isReference } : layer,
+    ),
+  }));
+}
+
+export function setLayerColorTag(
+  doc: ProjectDocument,
+  layerId: string,
+  colorTag: string | null,
+): ProjectDocument {
+  const safeTag =
+    typeof colorTag === 'string' && /^#[0-9A-Fa-f]{6}$/.test(colorTag.trim())
+      ? colorTag.trim().toUpperCase()
+      : null;
+  return updateActiveScene(doc, (scene) => ({
+    ...scene,
+    layers: scene.layers.map((layer) =>
+      layer.id === layerId ? { ...layer, colorTag: safeTag } : layer,
+    ),
+  }));
 }

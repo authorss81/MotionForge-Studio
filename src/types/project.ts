@@ -5,6 +5,7 @@ export const PROJECT_FILE_EXTENSION = 'mfproj' as const;
 
 export type LayerKind = 'raster' | 'vector' | 'group' | 'audio';
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten';
+export type CelMarker = 'none' | 'key' | 'breakdown' | 'inbetween';
 
 export interface ProjectMetadata {
   name: string;
@@ -25,12 +26,42 @@ export interface CanvasSettings {
   totalFrames: number;
 }
 
+export type VectorSubLayer = 'line-art' | 'color-art';
+export type VectorShapeKind = 'path' | 'rect' | 'ellipse' | 'line' | 'polygon';
+
+export interface VectorPoint {
+  x: number;
+  y: number;
+}
+
+export interface VectorNode {
+  x: number;
+  y: number;
+  inHandle?: VectorPoint | null;
+  outHandle?: VectorPoint | null;
+}
+
+export interface VectorShape {
+  id: string;
+  kind: VectorShapeKind;
+  subLayer: VectorSubLayer;
+  groupId?: string | null;
+  nodes: VectorNode[];
+  closed: boolean;
+  strokeColor: string | null;
+  strokeWidth: number;
+  fillColor: string | null;
+  opacity: number;
+}
+
 export interface CelDocument {
   id: string;
   frameIndex: number;
   durationFrames: number;
   assetId: string | null;
   imageDataUrl?: string | null;
+  marker?: CelMarker;
+  vectorShapes?: VectorShape[];
 }
 
 export interface KeyframeDocument {
@@ -53,6 +84,9 @@ export interface LayerDocument {
   locked: boolean;
   opacity: number;
   blendMode: BlendMode;
+  alphaLock?: boolean;
+  isReference?: boolean;
+  colorTag?: string | null;
   parentId: string | null;
   cels: CelDocument[];
   keyframeTracks: KeyframeTrack[];

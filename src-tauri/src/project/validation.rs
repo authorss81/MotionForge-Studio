@@ -16,6 +16,52 @@ pub const MAX_NAME_LEN: usize = 160;
 pub const MAX_DESCRIPTION_LEN: usize = 2000;
 pub const MAX_CEL_IMAGE_DATA_BYTES: usize = 12 * 1024 * 1024;
 pub const MAX_THUMBNAIL_DATA_BYTES: usize = 512 * 1024;
+pub const MAX_KEYFRAMES_PER_TRACK: usize = 5000;
+pub const MAX_VECTOR_SHAPES_PER_CEL: usize = 2000;
+pub const MAX_VECTOR_NODES_PER_SHAPE: usize = 2000;
+
+pub fn is_valid_easing(easing: &str) -> bool {
+    let trimmed = easing.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return false;
+    }
+    if matches!(
+        trimmed,
+        "linear" | "hold" | "ease-in" | "ease-out" | "ease-in-out"
+    ) {
+        return true;
+    }
+    let Some(inner) = trimmed
+        .strip_prefix("cubic-bezier(")
+        .and_then(|s| s.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        return false;
+    }
+    let Ok(x1) = parts[0].parse::<f64>() else {
+        return false;
+    };
+    let Ok(y1) = parts[1].parse::<f64>() else {
+        return false;
+    };
+    let Ok(x2) = parts[2].parse::<f64>() else {
+        return false;
+    };
+    let Ok(y2) = parts[3].parse::<f64>() else {
+        return false;
+    };
+    x1.is_finite()
+        && y1.is_finite()
+        && x2.is_finite()
+        && y2.is_finite()
+        && (0.0..=1.0).contains(&x1)
+        && (0.0..=1.0).contains(&x2)
+        && (-2.0..=3.0).contains(&y1)
+        && (-2.0..=3.0).contains(&y2)
+}
 
 pub fn is_valid_hex_color(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -205,6 +251,16 @@ pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
                     layer.name
                 )));
             }
+            let invalid_tag = layer
+                .color_tag
+                .as_deref()
+                .is_some_and(|tag| !is_valid_hex_color(tag));
+            if invalid_tag {
+                return Err(AppError::validation(format!(
+                    "Layer '{}' color tag must be a valid #RRGGBB hexadecimal string.",
+                    layer.name
+                )));
+            }
             let mut cel_ids = HashSet::new();
             for cel in &layer.cels {
                 if !is_safe_id(&cel.id) {
@@ -237,6 +293,109 @@ pub fn validate_project(doc: &ProjectDocument) -> Result<(), AppError> {
                         "Cel '{}' contains invalid or unsupported embedded image data.",
                         cel.id
                     )));
+                }
+                if let Some(shapes) = &cel.vector_shapes {
+                    if shapes.len() > MAX_VECTOR_SHAPES_PER_CEL {
+                        return Err(AppError::validation(format!(
+                            "Cel '{}' exceeds maximum vector shape limit.",
+                            cel.id
+                        )));
+                    }
+                    let mut shape_ids = HashSet::new();
+                    for shape in shapes {
+                        if !is_safe_id(&shape.id) || !shape_ids.insert(shape.id.clone()) {
+                            return Err(AppError::validation(format!(
+                                "Vector shape '{}' in cel '{}' has an invalid or duplicate ID.",
+                                shape.id, cel.id
+                            )));
+                        }
+                        if shape.nodes.len() > MAX_VECTOR_NODES_PER_SHAPE {
+                            return Err(AppError::validation(format!(
+                                "Vector shape '{}' exceeds maximum node count.",
+                                shape.id
+                            )));
+                        }
+                        for node in &shape.nodes {
+                            let handles_valid = node
+                                .in_handle
+                                .as_ref()
+                                .is_none_or(|p| p.x.is_finite() && p.y.is_finite())
+                                && node
+                                    .out_handle
+                                    .as_ref()
+                                    .is_none_or(|p| p.x.is_finite() && p.y.is_finite());
+                            if !node.x.is_finite() || !node.y.is_finite() || !handles_valid {
+                                return Err(AppError::validation(format!(
+                                    "Vector shape '{}' contains non-finite coordinates.",
+                                    shape.id
+                                )));
+                            }
+                        }
+                        let invalid_stroke = shape
+                            .stroke_color
+                            .as_deref()
+                            .is_some_and(|c| !is_valid_hex_color(c));
+                        let invalid_fill = shape
+                            .fill_color
+                            .as_deref()
+                            .is_some_and(|c| !is_valid_hex_color(c));
+                        if invalid_stroke || invalid_fill {
+                            return Err(AppError::validation(format!(
+                                "Vector shape '{}' contains an invalid hex color.",
+                                shape.id
+                            )));
+                        }
+                        if !shape.stroke_width.is_finite()
+                            || !(0.0..=500.0).contains(&shape.stroke_width)
+                            || !shape.opacity.is_finite()
+                            || !(0.0..=1.0).contains(&shape.opacity)
+                        {
+                            return Err(AppError::validation(format!(
+                                "Vector shape '{}' stroke or opacity is out of bounds.",
+                                shape.id
+                            )));
+                        }
+                    }
+                }
+            }
+            for track in &layer.keyframe_tracks {
+                if !matches!(
+                    track.property.as_str(),
+                    "positionX" | "positionY" | "scaleX" | "scaleY" | "rotation" | "opacity"
+                ) {
+                    return Err(AppError::validation(format!(
+                        "Unsupported keyframe track property '{}' in layer '{}'.",
+                        track.property, layer.name
+                    )));
+                }
+                if track.keyframes.len() > MAX_KEYFRAMES_PER_TRACK {
+                    return Err(AppError::validation(format!(
+                        "Keyframe track '{}' exceeds limit.",
+                        track.property
+                    )));
+                }
+                for kf in &track.keyframes {
+                    if !is_safe_id(&kf.id) {
+                        return Err(AppError::validation("Keyframe ID is empty or malformed."));
+                    }
+                    if !(MIN_TOTAL_FRAMES..=MAX_TOTAL_FRAMES).contains(&kf.frame_index) {
+                        return Err(AppError::validation(format!(
+                            "Keyframe '{}' frame index is out of bounds.",
+                            kf.id
+                        )));
+                    }
+                    if !kf.value.is_finite() || !(-10000.0..=10000.0).contains(&kf.value) {
+                        return Err(AppError::validation(format!(
+                            "Keyframe '{}' value is out of bounds.",
+                            kf.id
+                        )));
+                    }
+                    if !is_valid_easing(&kf.easing) {
+                        return Err(AppError::validation(format!(
+                            "Keyframe '{}' has an invalid easing curve.",
+                            kf.id
+                        )));
+                    }
                 }
             }
         }
@@ -326,6 +485,48 @@ mod tests {
         let mut doc = sample_doc();
         doc.scenes[0].layers[0].cels[0].image_data_url =
             Some("data:image/svg+xml;base64,PHN2Zz4=".to_string());
+        assert!(validate_project(&doc).is_err());
+    }
+
+    #[test]
+    fn validates_keyframe_easing_and_vector_shapes() {
+        assert!(is_valid_easing("ease-in-out"));
+        assert!(is_valid_easing("cubic-bezier(0.25, 0.1, 0.25, 1.0)"));
+        assert!(!is_valid_easing("cubic-bezier(1.5, 0.1, 0.25, 1.0)"));
+        assert!(!is_valid_easing("javascript:alert(1)"));
+
+        let mut doc = sample_doc();
+        doc.scenes[0].layers[0].cels[0].vector_shapes = Some(vec![
+            crate::project::schema::VectorShape {
+                id: "vshape_1".to_string(),
+                kind: crate::project::schema::VectorShapeKind::Path,
+                sub_layer: crate::project::schema::VectorSubLayer::LineArt,
+                nodes: vec![
+                    crate::project::schema::VectorNode {
+                        x: 10.0,
+                        y: 10.0,
+                        in_handle: None,
+                        out_handle: None,
+                    },
+                    crate::project::schema::VectorNode {
+                        x: 120.0,
+                        y: 80.0,
+                        in_handle: None,
+                        out_handle: None,
+                    },
+                ],
+                closed: false,
+                stroke_color: Some("#1A1A1A".to_string()),
+                stroke_width: 4.0,
+                fill_color: None,
+                opacity: 1.0,
+                group_id: None,
+            },
+        ]);
+        assert!(validate_project(&doc).is_ok());
+
+        doc.scenes[0].layers[0].cels[0].vector_shapes.as_mut().unwrap()[0].stroke_color =
+            Some("javascript:alert(1)".to_string());
         assert!(validate_project(&doc).is_err());
     }
 }

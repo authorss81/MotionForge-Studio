@@ -6,6 +6,11 @@ export type StudioToolId =
   | 'brush'
   | 'pencil'
   | 'eraser'
+  | 'fill'
+  | 'shape'
+  | 'vector-pen'
+  | 'vector-node'
+  | 'vector-intersect-eraser'
   | 'hand'
   | 'select-rect'
   | 'select-lasso'
@@ -13,6 +18,7 @@ export type StudioToolId =
 
 export type DrawableToolId = 'brush' | 'pencil' | 'eraser';
 export type PressureCurveMode = 'soft' | 'linear' | 'firm';
+export type StabilizerMode = 'weighted' | 'pulled-string';
 
 export interface ToolSettings {
   tool: StudioToolId;
@@ -21,6 +27,9 @@ export interface ToolSettings {
   color: string;
   secondaryColor: string;
   smoothing: number;
+  stabilizerMode: StabilizerMode;
+  stringLength: number;
+  taperAmount: number;
   hardness: number;
   spacing: number;
   pressureSensitivity: boolean;
@@ -38,12 +47,16 @@ export interface BrushPreset {
   size: number;
   opacity: number;
   smoothing: number;
+  stabilizerMode: StabilizerMode;
+  stringLength: number;
+  taperAmount: number;
   hardness: number;
   spacing: number;
   pressureSensitivity: boolean;
   pressureCurve: PressureCurveMode;
   sizeDynamics: number;
   opacityDynamics: number;
+  defaultColor?: string;
 }
 
 export interface StrokePoint {
@@ -56,6 +69,8 @@ export const MIN_BRUSH_SIZE = 1;
 export const MAX_BRUSH_SIZE = 200;
 export const MIN_BRUSH_SPACING = 0.05;
 export const MAX_BRUSH_SPACING = 1.0;
+export const MIN_STRING_LENGTH = 6;
+export const MAX_STRING_LENGTH = 60;
 export const BRUSH_PRESETS_STORAGE_KEY = 'motionforge_custom_brush_presets_v1';
 export const MAX_CUSTOM_BRUSH_PRESETS = 24;
 export const MAX_PRESET_NAME_LEN = 36;
@@ -69,6 +84,9 @@ export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
     size: 10,
     opacity: 1,
     smoothing: 0.42,
+    stabilizerMode: 'weighted',
+    stringLength: 14,
+    taperAmount: 0.35,
     hardness: 0.94,
     spacing: 0.1,
     pressureSensitivity: true,
@@ -77,19 +95,41 @@ export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
     opacityDynamics: 0.05,
   },
   {
-    id: 'preset-soft-airbrush',
-    name: 'Soft Airbrush',
+    id: 'preset-tapered-gpen',
+    name: 'Tapered G-Pen',
     tool: 'brush',
     builtIn: true,
-    size: 42,
-    opacity: 0.42,
-    smoothing: 0.35,
-    hardness: 0.1,
-    spacing: 0.12,
+    size: 8,
+    opacity: 1,
+    smoothing: 0.36,
+    stabilizerMode: 'pulled-string',
+    stringLength: 16,
+    taperAmount: 0.78,
+    hardness: 0.98,
+    spacing: 0.08,
+    pressureSensitivity: true,
+    pressureCurve: 'firm',
+    sizeDynamics: 0.85,
+    opacityDynamics: 0,
+  },
+  {
+    id: 'preset-rough-blue',
+    name: 'Rough Blue Pencil',
+    tool: 'pencil',
+    builtIn: true,
+    size: 5,
+    opacity: 0.72,
+    smoothing: 0.3,
+    stabilizerMode: 'weighted',
+    stringLength: 10,
+    taperAmount: 0.45,
+    hardness: 0.72,
+    spacing: 0.11,
     pressureSensitivity: true,
     pressureCurve: 'soft',
-    sizeDynamics: 0.25,
-    opacityDynamics: 0.65,
+    sizeDynamics: 0.5,
+    opacityDynamics: 0.4,
+    defaultColor: '#2E77F5',
   },
   {
     id: 'preset-graphite-sketch',
@@ -99,12 +139,33 @@ export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
     size: 4,
     opacity: 0.85,
     smoothing: 0.28,
+    stabilizerMode: 'weighted',
+    stringLength: 10,
+    taperAmount: 0.4,
     hardness: 0.88,
     spacing: 0.12,
     pressureSensitivity: true,
     pressureCurve: 'firm',
     sizeDynamics: 0.45,
     opacityDynamics: 0.4,
+  },
+  {
+    id: 'preset-soft-airbrush',
+    name: 'Soft Airbrush',
+    tool: 'brush',
+    builtIn: true,
+    size: 42,
+    opacity: 0.42,
+    smoothing: 0.35,
+    stabilizerMode: 'weighted',
+    stringLength: 14,
+    taperAmount: 0.1,
+    hardness: 0.1,
+    spacing: 0.12,
+    pressureSensitivity: true,
+    pressureCurve: 'soft',
+    sizeDynamics: 0.25,
+    opacityDynamics: 0.65,
   },
   {
     id: 'preset-felt-marker',
@@ -114,6 +175,9 @@ export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
     size: 18,
     opacity: 0.86,
     smoothing: 0.48,
+    stabilizerMode: 'weighted',
+    stringLength: 16,
+    taperAmount: 0.15,
     hardness: 0.88,
     spacing: 0.1,
     pressureSensitivity: true,
@@ -129,6 +193,9 @@ export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
     size: 15,
     opacity: 1,
     smoothing: 0.56,
+    stabilizerMode: 'pulled-string',
+    stringLength: 20,
+    taperAmount: 0.72,
     hardness: 0.98,
     spacing: 0.08,
     pressureSensitivity: true,
@@ -144,6 +211,9 @@ export const BUILT_IN_BRUSH_PRESETS: readonly BrushPreset[] = [
     size: 28,
     opacity: 0.92,
     smoothing: 0.3,
+    stabilizerMode: 'weighted',
+    stringLength: 12,
+    taperAmount: 0,
     hardness: 0.28,
     spacing: 0.14,
     pressureSensitivity: true,
@@ -160,6 +230,9 @@ export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   color: '#1A1A1A',
   secondaryColor: '#FFFFFF',
   smoothing: 0.42,
+  stabilizerMode: 'weighted',
+  stringLength: 16,
+  taperAmount: 0.35,
   hardness: 0.94,
   spacing: 0.1,
   pressureSensitivity: true,
@@ -199,6 +272,20 @@ export function clampSmoothing(smoothing: number): number {
     return 0.42;
   }
   return Number(Math.min(0.85, Math.max(0, smoothing)).toFixed(2));
+}
+
+export function clampStringLength(length: number): number {
+  if (!Number.isFinite(length)) {
+    return DEFAULT_TOOL_SETTINGS.stringLength;
+  }
+  return Math.round(Math.min(MAX_STRING_LENGTH, Math.max(MIN_STRING_LENGTH, length)));
+}
+
+export function clampTaperAmount(taper: number): number {
+  if (!Number.isFinite(taper)) {
+    return DEFAULT_TOOL_SETTINGS.taperAmount;
+  }
+  return Number(Math.min(1, Math.max(0, taper)).toFixed(2));
 }
 
 export function clampHardness(hardness: number): number {
@@ -263,6 +350,59 @@ export function smoothStrokePoint(
   };
 }
 
+/**
+ * Toon Boom / Lazy-Mouse Pulled-String Stabilizer:
+ * The brush tip trails behind the pointer on a virtual taut string of length `stringLength`.
+ * If the pointer stays within the deadzone radius, the brush holds steady; once stretched past
+ * `stringLength`, the brush glides smoothly onto the circle behind the pointer.
+ */
+export function stepPulledStringPoint(
+  anchor: StrokePoint,
+  target: StrokePoint,
+  stringLength: number,
+): { point: StrokePoint; moved: boolean } {
+  const len = clampStringLength(stringLength);
+  const dx = target.x - anchor.x;
+  const dy = target.y - anchor.y;
+  const dist = Math.hypot(dx, dy);
+
+  if (dist <= len || dist <= 0.001) {
+    return { point: anchor, moved: false };
+  }
+
+  const ratio = (dist - len) / dist;
+  return {
+    moved: true,
+    point: {
+      x: anchor.x + dx * ratio,
+      y: anchor.y + dy * ratio,
+      pressure: anchor.pressure + (target.pressure - anchor.pressure) * Math.min(1, ratio * 1.4),
+    },
+  };
+}
+
+/**
+ * Velocity-responsive organic ink taper for smooth animation clean-up strokes
+ * (gives mouse, trackpad, and stylus strokes natural entry/exit taper and flick thinning).
+ */
+export function computeVelocityTaperPressure(
+  basePressure: number,
+  distancePx: number,
+  pointCount: number,
+  taperAmount: number,
+): number {
+  const taper = clampTaperAmount(taperAmount);
+  if (taper <= 0.01) {
+    return basePressure;
+  }
+  // Smooth entry ramp over the first 4 samples so lines start crisply instead of blobby circles
+  const entryRamp = Math.min(1, 0.35 + (pointCount / 5) * 0.65);
+  // Subtle velocity thinning on fast flicks
+  const speedAttenuation = 1 - Math.min(0.45, Math.max(0, (distancePx - 14) / 80)) * taper;
+  const modulated = basePressure * (1 - taper * (1 - entryRamp)) * speedAttenuation;
+  return Math.max(0.14, Math.min(1, Number(modulated.toFixed(4))));
+}
+
 export function midpointStrokePoint(a: StrokePoint, b: StrokePoint): StrokePoint {
   return {
     x: (a.x + b.x) * 0.5,
@@ -301,7 +441,6 @@ export function interpolateStrokeSegment(
 /**
  * Evaluates and samples points smoothly along a C1-continuous quadratic Bézier curve
  * B(t) = (1-t)^2 * start + 2(1-t)t * control + t^2 * end.
- * Used between consecutive stroke midpoints so freehand animation ink curves are silky smooth.
  */
 export function sampleQuadraticBezierCurve(
   start: StrokePoint,
@@ -361,11 +500,10 @@ export function computeEffectiveDabMetrics(
 ): { radius: number; dabAlpha: number } {
   const shapedPressure = settings.pressureSensitivity
     ? applyPressureCurve(point.pressure, settings.pressureCurve)
-    : 1;
+    : point.pressure;
   const sizeFactor = 1 - settings.sizeDynamics + settings.sizeDynamics * shapedPressure;
   const effectiveSize = Math.max(1, settings.size * sizeFactor);
 
-  // For soft feathered brushes (low hardness), modulate per-dab alpha gently so overlaps stay smooth
   const opacityFactor = 1 - settings.opacityDynamics + settings.opacityDynamics * shapedPressure;
   const softCompensation =
     settings.tool === 'brush' && settings.hardness < 0.7
@@ -425,7 +563,6 @@ export function drawDabOnContext(
     return;
   }
 
-  // Smooth studio brush with true-color radial feathering (no dark halo artifacts)
   ctx.globalCompositeOperation = 'source-over';
   if (radius <= 1.75 || hardness >= 0.99) {
     ctx.fillStyle = hexToRgbaString(settings.color, dabAlpha);
@@ -495,23 +632,24 @@ export function renderBrushPreviewCurve(
     ...settings,
     tool: settings.tool === 'eraser' ? 'brush' : settings.tool === 'pencil' ? 'pencil' : 'brush',
     color: settings.tool === 'eraser' ? '#8E96A4' : settings.color,
-    size: Math.min(settings.size, Math.max(6, Math.round(height * 0.42))),
+    size: Math.min(settings.size, Math.max(5, Math.round(height * 0.42))),
   };
 
-  const marginX = Math.max(14, previewSettings.size * 0.65);
+  const marginX = Math.max(12, previewSettings.size * 0.65);
   const spanX = Math.max(10, width - marginX * 2);
   const centerY = height / 2;
-  const ampY = Math.max(4, height * 0.24);
+  const ampY = Math.max(3, height * 0.24);
+  const taperStrength = Math.max(0.25, clampTaperAmount(settings.taperAmount));
 
-  const sampleCount = 18;
+  const sampleCount = 20;
   const controlPts: StrokePoint[] = [];
   for (let i = 0; i <= sampleCount; i += 1) {
     const t = i / sampleCount;
     const x = marginX + spanX * t;
     const y = centerY - Math.sin(t * Math.PI * 2) * ampY;
-    // Taper entry and exit pressure so dynamics are immediately visible
-    const taper = Math.sin(t * Math.PI);
-    const pressure = 0.22 + 0.78 * taper;
+    const arch = Math.sin(t * Math.PI);
+    const minP = 1 - taperStrength * 0.88;
+    const pressure = Math.max(0.08, minP + (1 - minP) * arch);
     controlPts.push({ x, y, pressure });
   }
 
@@ -537,6 +675,37 @@ export function renderBrushPreviewCurve(
   ctx.restore();
 }
 
+/**
+ * Renders a crisp miniature stroke thumbnail for visual Brush Preset Cards in the Inspector.
+ */
+export function renderPresetMiniStroke(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  preset: BrushPreset,
+  inkColor = '#ECEEF2',
+): void {
+  const settings: ToolSettings = {
+    ...DEFAULT_TOOL_SETTINGS,
+    tool: preset.tool,
+    size: Math.min(12, Math.max(3, Math.round(preset.size * 0.55))),
+    opacity: preset.opacity,
+    color: preset.defaultColor ?? (preset.tool === 'eraser' ? '#969EA9' : inkColor),
+    smoothing: preset.smoothing,
+    stabilizerMode: preset.stabilizerMode,
+    stringLength: preset.stringLength,
+    taperAmount: preset.taperAmount,
+    hardness: preset.hardness,
+    spacing: preset.spacing,
+    pressureSensitivity: preset.pressureSensitivity,
+    pressureCurve: preset.pressureCurve,
+    sizeDynamics: preset.sizeDynamics,
+    opacityDynamics: preset.opacityDynamics,
+    activePresetId: preset.id,
+  };
+  renderBrushPreviewCurve(ctx, width, height, settings);
+}
+
 export function applyBrushPresetToSettings(
   current: ToolSettings,
   preset: BrushPreset,
@@ -544,9 +713,13 @@ export function applyBrushPresetToSettings(
   return {
     ...current,
     tool: preset.tool,
+    color: preset.defaultColor ?? current.color,
     size: clampBrushSize(preset.size),
     opacity: clampBrushOpacity(preset.opacity),
     smoothing: clampSmoothing(preset.smoothing),
+    stabilizerMode: preset.stabilizerMode ?? 'weighted',
+    stringLength: clampStringLength(preset.stringLength ?? 16),
+    taperAmount: clampTaperAmount(preset.taperAmount ?? 0.35),
     hardness: clampHardness(preset.hardness),
     spacing: clampSpacing(preset.spacing),
     pressureSensitivity: preset.pressureSensitivity,
@@ -572,6 +745,9 @@ export function createBrushPresetFromSettings(
     size: clampBrushSize(settings.size),
     opacity: clampBrushOpacity(settings.opacity),
     smoothing: clampSmoothing(settings.smoothing),
+    stabilizerMode: settings.stabilizerMode,
+    stringLength: clampStringLength(settings.stringLength),
+    taperAmount: clampTaperAmount(settings.taperAmount),
     hardness: clampHardness(settings.hardness),
     spacing: clampSpacing(settings.spacing),
     pressureSensitivity: settings.pressureSensitivity,
@@ -583,6 +759,10 @@ export function createBrushPresetFromSettings(
 
 function isValidPressureCurve(value: unknown): value is PressureCurveMode {
   return value === 'soft' || value === 'linear' || value === 'firm';
+}
+
+function isValidStabilizerMode(value: unknown): value is StabilizerMode {
+  return value === 'weighted' || value === 'pulled-string';
 }
 
 function isDrawableTool(value: unknown): value is DrawableToolId {
@@ -621,6 +801,9 @@ export function loadCustomBrushPresets(
         size: clampBrushSize(typeof rec.size === 'number' ? rec.size : 10),
         opacity: clampBrushOpacity(typeof rec.opacity === 'number' ? rec.opacity : 1),
         smoothing: clampSmoothing(typeof rec.smoothing === 'number' ? rec.smoothing : 0.4),
+        stabilizerMode: isValidStabilizerMode(rec.stabilizerMode) ? rec.stabilizerMode : 'weighted',
+        stringLength: clampStringLength(typeof rec.stringLength === 'number' ? rec.stringLength : 16),
+        taperAmount: clampTaperAmount(typeof rec.taperAmount === 'number' ? rec.taperAmount : 0.35),
         hardness: clampHardness(typeof rec.hardness === 'number' ? rec.hardness : 0.9),
         spacing: clampSpacing(typeof rec.spacing === 'number' ? rec.spacing : 0.12),
         pressureSensitivity:

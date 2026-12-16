@@ -1,5 +1,3 @@
-import { isValidHexColor } from './projectValidation';
-
 export interface OnionSkinSettings {
   enabled: boolean;
   prevFrames: number;
@@ -8,132 +6,160 @@ export interface OnionSkinSettings {
   prevColor: string;
   nextColor: string;
   onlyActiveLayer: boolean;
+  loopWrap: boolean;
 }
 
-export interface OnionSkinFrameEntry {
+export interface OnionSkinEntry {
   frame: number;
-  offset: number;
   direction: 'prev' | 'next';
+  distance: number;
   opacity: number;
   tintColor: string;
 }
 
+export interface OnionLoopBounds {
+  start: number;
+  end: number;
+}
+
 export const MIN_ONION_FRAMES = 0;
-export const MAX_ONION_FRAMES = 3;
-export const MIN_ONION_OPACITY = 0.1;
-export const MAX_ONION_OPACITY = 0.8;
+export const MAX_ONION_FRAMES = 5;
 
 export const DEFAULT_ONION_SKIN_SETTINGS: OnionSkinSettings = {
   enabled: false,
   prevFrames: 2,
   nextFrames: 1,
-  baseOpacity: 0.35,
+  baseOpacity: 0.36,
   prevColor: '#3B78FF',
-  nextColor: '#2E9E5B',
+  nextColor: '#2EAD6B',
   onlyActiveLayer: false,
+  loopWrap: true,
 };
-
-export function clampOnionFrameCount(count: number, fallback: number): number {
-  if (!Number.isFinite(count)) {
-    return fallback;
-  }
-  return Math.max(MIN_ONION_FRAMES, Math.min(MAX_ONION_FRAMES, Math.round(count)));
-}
-
-export function clampOnionOpacity(opacity: number): number {
-  if (!Number.isFinite(opacity)) {
-    return DEFAULT_ONION_SKIN_SETTINGS.baseOpacity;
-  }
-  return Number(Math.max(MIN_ONION_OPACITY, Math.min(MAX_ONION_OPACITY, opacity)).toFixed(2));
-}
 
 export function clampOnionSkinSettings(
   partial: Partial<OnionSkinSettings>,
   base: OnionSkinSettings = DEFAULT_ONION_SKIN_SETTINGS,
 ): OnionSkinSettings {
+  const merged = { ...base, ...partial };
   return {
-    enabled: typeof partial.enabled === 'boolean' ? partial.enabled : base.enabled,
-    prevFrames:
-      partial.prevFrames !== undefined
-        ? clampOnionFrameCount(partial.prevFrames, base.prevFrames)
-        : base.prevFrames,
-    nextFrames:
-      partial.nextFrames !== undefined
-        ? clampOnionFrameCount(partial.nextFrames, base.nextFrames)
-        : base.nextFrames,
-    baseOpacity:
-      partial.baseOpacity !== undefined ? clampOnionOpacity(partial.baseOpacity) : base.baseOpacity,
+    enabled: Boolean(merged.enabled),
+    prevFrames: Math.max(
+      MIN_ONION_FRAMES,
+      Math.min(MAX_ONION_FRAMES, Math.round(Number.isFinite(merged.prevFrames) ? merged.prevFrames : 1)),
+    ),
+    nextFrames: Math.max(
+      MIN_ONION_FRAMES,
+      Math.min(MAX_ONION_FRAMES, Math.round(Number.isFinite(merged.nextFrames) ? merged.nextFrames : 1)),
+    ),
+    baseOpacity: Number(
+      Math.max(0.08, Math.min(0.85, Number.isFinite(merged.baseOpacity) ? merged.baseOpacity : 0.36)).toFixed(2),
+    ),
     prevColor:
-      typeof partial.prevColor === 'string' && isValidHexColor(partial.prevColor)
-        ? partial.prevColor
-        : base.prevColor,
+      typeof merged.prevColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(merged.prevColor)
+        ? merged.prevColor
+        : DEFAULT_ONION_SKIN_SETTINGS.prevColor,
     nextColor:
-      typeof partial.nextColor === 'string' && isValidHexColor(partial.nextColor)
-        ? partial.nextColor
-        : base.nextColor,
-    onlyActiveLayer:
-      typeof partial.onlyActiveLayer === 'boolean' ? partial.onlyActiveLayer : base.onlyActiveLayer,
+      typeof merged.nextColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(merged.nextColor)
+        ? merged.nextColor
+        : DEFAULT_ONION_SKIN_SETTINGS.nextColor,
+    onlyActiveLayer: Boolean(merged.onlyActiveLayer),
+    loopWrap: merged.loopWrap !== undefined ? Boolean(merged.loopWrap) : true,
   };
 }
 
 /**
- * Computes deterministic onion skin entries ordered from farthest to nearest
- * so closer neighbouring frames render cleanly on top.
+ * Compute deterministic onion-skin frame entries ordered farthest-first so closer
+ * neighbouring frames composite cleanly on top of distant ghosts.
+ * Supports Loop-Around Cycle wrapping (e.g., Frame 1 ghosts the last frame of a walk cycle).
  */
 export function computeOnionSkinEntries(
   currentFrame: number,
   totalFrames: number,
   settings: OnionSkinSettings,
-): OnionSkinFrameEntry[] {
+  loopBounds?: OnionLoopBounds | null,
+): OnionSkinEntry[] {
   if (!settings.enabled || totalFrames <= 1) {
     return [];
   }
 
-  const clampedCurrent = Math.max(1, Math.min(totalFrames, Math.floor(currentFrame)));
-  const prevCount = clampOnionFrameCount(settings.prevFrames, 2);
-  const nextCount = clampOnionFrameCount(settings.nextFrames, 1);
-  const baseOpacity = clampOnionOpacity(settings.baseOpacity);
+  const startBound = loopBounds ? Math.max(1, Math.min(totalFrames, loopBounds.start)) : 1;
+  const endBound = loopBounds
+    ? Math.max(startBound, Math.min(totalFrames, loopBounds.end))
+    : totalFrames;
+  const span = endBound - startBound + 1;
 
-  const entries: OnionSkinFrameEntry[] = [];
+  const entries: OnionSkinEntry[] = [];
+  const seenFrames = new Set<number>([currentFrame]);
 
-  for (let d = prevCount; d >= 1; d -= 1) {
-    const frame = clampedCurrent - d;
-    if (frame < 1) {
-      continue;
+  // Previous frames (farthest to nearest)
+  for (let dist = settings.prevFrames; dist >= 1; dist -= 1) {
+    let target = currentFrame - dist;
+    if (target < startBound) {
+      if (!settings.loopWrap || span <= 1) {
+        continue;
+      }
+      const offset = ((target - startBound) % span + span) % span;
+      target = startBound + offset;
     }
-    const falloff = 1 - (d - 1) / (prevCount + 0.5);
-    const opacity = Number(Math.max(0.06, Math.min(0.85, baseOpacity * falloff)).toFixed(3));
-    entries.push({
-      frame,
-      offset: -d,
-      direction: 'prev',
-      opacity,
-      tintColor: settings.prevColor,
-    });
+    if (target >= 1 && target <= totalFrames && !seenFrames.has(target)) {
+      seenFrames.add(target);
+      const falloff = 1 / (1 + (dist - 1) * 0.72);
+      entries.push({
+        frame: target,
+        direction: 'prev',
+        distance: dist,
+        opacity: Number((settings.baseOpacity * falloff).toFixed(3)),
+        tintColor: settings.prevColor,
+      });
+    }
   }
 
-  for (let d = nextCount; d >= 1; d -= 1) {
-    const frame = clampedCurrent + d;
-    if (frame > totalFrames) {
-      continue;
+  // Next frames (farthest to nearest)
+  for (let dist = settings.nextFrames; dist >= 1; dist -= 1) {
+    let target = currentFrame + dist;
+    if (target > endBound) {
+      if (!settings.loopWrap || span <= 1) {
+        continue;
+      }
+      const offset = ((target - startBound) % span + span) % span;
+      target = startBound + offset;
     }
-    const falloff = 1 - (d - 1) / (nextCount + 0.5);
-    const opacity = Number(Math.max(0.06, Math.min(0.85, baseOpacity * falloff)).toFixed(3));
-    entries.push({
-      frame,
-      offset: d,
-      direction: 'next',
-      opacity,
-      tintColor: settings.nextColor,
-    });
+    if (target >= 1 && target <= totalFrames && !seenFrames.has(target)) {
+      seenFrames.add(target);
+      const falloff = 1 / (1 + (dist - 1) * 0.72);
+      entries.push({
+        frame: target,
+        direction: 'next',
+        distance: dist,
+        opacity: Number((settings.baseOpacity * falloff).toFixed(3)),
+        tintColor: settings.nextColor,
+      });
+    }
   }
 
   return entries;
 }
 
 /**
- * Renders a cel artwork image tinted with the given hex colour into a scratch canvas
- * while preserving the original cel alpha silhouette.
+ * Returns a lookup map of frame -> 'prev' | 'next' for rendering timeline ruler onion brackets.
+ */
+export function getOnionSkinFrameIndicators(
+  currentFrame: number,
+  totalFrames: number,
+  settings: OnionSkinSettings,
+  loopBounds?: OnionLoopBounds | null,
+): Map<number, 'prev' | 'next'> {
+  const map = new Map<number, 'prev' | 'next'>();
+  const entries = computeOnionSkinEntries(currentFrame, totalFrames, settings, loopBounds);
+  for (const entry of entries) {
+    map.set(entry.frame, entry.direction);
+  }
+  return map;
+}
+
+/**
+ * Render a tinted silhouette of a cel image into a reusable offscreen scratch canvas
+ * using standard Canvas 2D source-in compositing so onion-skin ghosts are crisp and legible.
  */
 export function renderTintedCelToOffscreen(
   img: CanvasImageSource,
@@ -142,9 +168,6 @@ export function renderTintedCelToOffscreen(
   tintColor: string,
   scratchCanvas: HTMLCanvasElement,
 ): HTMLCanvasElement | null {
-  if (width <= 0 || height <= 0) {
-    return null;
-  }
   if (scratchCanvas.width !== width || scratchCanvas.height !== height) {
     scratchCanvas.width = width;
     scratchCanvas.height = height;
@@ -153,12 +176,16 @@ export function renderTintedCelToOffscreen(
   if (!ctx) {
     return null;
   }
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, width, height);
   ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(img, 0, 0, width, height);
   ctx.globalCompositeOperation = 'source-in';
   ctx.fillStyle = tintColor;
   ctx.fillRect(0, 0, width, height);
-  ctx.globalCompositeOperation = 'source-over';
+  ctx.restore();
+
   return scratchCanvas;
 }

@@ -1,4 +1,4 @@
-# MotionForge Studio — 37-Phase Development Roadmap
+# MotionForge Studio — 40-Phase World-Class Development Roadmap
 
 **Product:** MotionForge Studio — Professional 2D Animation Software for Windows  
 **Fixed Stack:** Tauri v2 · React 19 · TypeScript (Strict) · Vite · Rust · HTML Canvas 2D · SVG · CSS  
@@ -10,21 +10,20 @@
 
 | Batch | Phases | Status |
 |---|---|---|
-| Initial (Batch 1) | Phases 1–3 | Implemented (AI Studio verified; Windows CI pending push) |
-| Batch 2 (Authorized 5-Phase Batch) | Phases 4–8 | Implemented (AI Studio verified; Windows CI pending push) |
-| Batch 3 (Windows CI Fix + Phases 9–13) | Phases 9–13 | Implemented (AI Studio verified; Windows CI pending push) |
-| Next Batch (Pending Approval) | Phases 14–15 | Not started |
-| Batch 5 | Phases 16–17 | Not started |
-| Batch 6 | Phases 18–19 | Not started |
-| Batch 7 | Phases 20–21 | Not started |
-| Batch 8 | Phases 22–23 | Not started |
-| Batch 9 | Phases 24–25 | Not started |
-| Batch 10 | Phases 26–27 | Not started |
-| Batch 11 | Phases 28–29 | Not started |
-| Batch 12 | Phases 30–31 | Not started |
-| Batch 13 | Phases 32–33 | Not started |
-| Batch 14 | Phases 34–35 | Not started |
-| Final (Batch 15) | Phases 36–37 | Not started |
+| Initial (Batch 1) | Phases 1–3 | Verified (AI Studio + Windows CI `.exe`/NSIS/MSI verified) |
+| Batch 2 (Authorized 5-Phase Batch) | Phases 4–8 | Verified (AI Studio + Windows CI verified) |
+| Batch 3 (Windows CI Fix + Phases 9–13) | Phases 9–13 | Verified (AI Studio + Windows CI verified) |
+| **World-Class Craft Upgrade Pass** | **Phases 1–13 Deep Elevation** | **Verified (Studio UI, StudioSlider, Canvas Rotate/Flip/Safe Zones, Pulled-String & Taper Ink, Visual Brush Cards, Loop Onion Skin, Cel K/B/I Markers & Drag Exposure, Blend Modes/Alpha Lock/Solo)** |
+| Batch 4 (Phases 14–18) | Phases 14–18 | Verified (Smart Fill/Ref Layer/Shapes, Property Keyframes, Cubic-Bezier Easing Curves, Vector Engine, Node/Intersect Eraser/Safe SVG I/O) |
+| Next Batch (Pending Approval — 22 phases remaining) | Phases 19–23 | Not started |
+| Batch 6 | Phases 24–25 | Not started |
+| Batch 7 | Phases 26–27 | Not started |
+| Batch 8 | Phases 28–29 | Not started |
+| Batch 9 | Phases 30–31 | Not started |
+| Batch 10 | Phases 32–33 | Not started |
+| Batch 11 | Phases 34–35 | Not started |
+| Batch 12 | Phases 36–37 | Not started |
+| Batch 13 (World-Class Studio Extensions) | Phases 38–40 | Not started |
 
 ---
 
@@ -154,16 +153,16 @@
 - **Deliverables:** Advanced quadratic Bézier brush engine & preset store (`src/utils/drawingEngine.ts`), live stroke preview & preset manager in `src/components/RightInspectorPanel.tsx`, smooth curve accumulator in `src/components/CanvasStage.tsx`, and unit tests (`src/utils/drawingEngine.test.ts`).
 - **Acceptance Criteria:** Parameters visibly govern brush output; presets persist; non-stylus mice work gracefully.
 
-## PHASE 14 — Fill and Geometric Shape Tools
-- **Status:** Not started
+## PHASE 14 — Smart Gap-Closing Fill, Reference Layer & Geometric Shape Tools
+- **Status:** Verified (Contiguous scanline flood fill with tolerance 0–128, Gap Closing 0–24 px, Expand/Contract -3..+4 px, Reference Layer coloring, drag-to-fill, and Rect/Ellipse/Line/Polygon tools verified across raster & vector layers in AI Studio)
 - **Dependencies:** Phase 7, Phase 12
-- **Purpose:** Contiguous flood fill and raster geometric primitives (rectangle, ellipse, line, polygon).
-- **Tasks:** Scanline flood fill with tolerance & boundary safety, rectangle/ellipse/line/polygon tools, fill & stroke styling, interactive preview before commit.
-- **Deliverables:** Safe flood-fill algorithm and geometric shape tools.
-- **Acceptance Criteria:** Shapes and fills render accurately without locking the UI on large canvases.
+- **Purpose:** Contiguous scanline flood fill with auto-gap closing, reference-layer coloring, anti-halo expand/contract, and raster geometric primitives.
+- **Tasks:** Scanline flood fill with tolerance, configurable Gap Closing (0–24px), Reference Layer fill (paint Color layer using Line Art layer above), Fill Expand/Contract (±px) to prevent white edge halos, drag-to-fill multiple enclosed zones, rectangle/ellipse/line/polygon tools with live interactive preview.
+- **Deliverables:** Pro flood-fill engine and geometric shape tools.
+- **Acceptance Criteria:** Gap-closing and reference-layer fills color clean-up linework cleanly without locking the UI on large canvases.
 
 ## PHASE 15 — Keyframe Animation System
-- **Status:** Not started
+- **Status:** Verified (6 animatable layer transform & opacity tracks, expandable `◆ Transform Keys` timeline row with clickable diamond markers, `Motion` inspector tab, live Canvas stage + thumbnail evaluation, `.mfproj` v1 persistence, and unit/E2E tests verified in AI Studio)
 - **Dependencies:** Phase 9
 - **Purpose:** Property keyframe animation for position, scale, rotation, and opacity tracks.
 - **Tasks:** Keyframe model, transform & opacity tracks, keyframe add/select/move/delete/duplicate, timeline diamond markers, persistence.
@@ -171,7 +170,7 @@
 - **Acceptance Criteria:** Keyframes evaluate real transform/opacity values during scrubbing and playback and persist in `.mfproj`.
 
 ## PHASE 16 — Interpolation and Easing Curves
-- **Status:** Not started
+- **Status:** Verified (`linear`, `hold`, `ease-in`, `ease-out`, `ease-in-out`, and custom `cubic-bezier(x1,y1,x2,y2)` Newton-Raphson + bisection solver, interactive SVG `EasingCurveEditor` with draggable handles, presets, live preview, and strict TS + Rust bounds validation verified in AI Studio)
 - **Dependencies:** Phase 15
 - **Purpose:** Smooth interpolation modes and interactive cubic-bezier easing curve editor.
 - **Tasks:** Linear, hold, ease-in, ease-out, ease-in-out, custom cubic-bezier editor, easing presets, live preview, validation.
@@ -179,20 +178,20 @@
 - **Acceptance Criteria:** Deterministic mathematical interpolation drives playback; custom curves persist.
 
 ## PHASE 17 — Vector Drawing Engine
-- **Status:** Not started
+- **Status:** Verified (Dedicated `vector` layer type, `VectorShape[]` cel model, Vector Pen (`V`) & Geometric Shape vector creation, Line Art / Color Art sub-layers, resolution-independent Canvas 2D rendering through pan/zoom/rotate/mirror + layer keyframe transforms + vector onion skinning, and `.mfproj` persistence verified in AI Studio)
 - **Dependencies:** Phase 5, Phase 7
 - **Purpose:** Dedicated SVG-based vector layers with editable paths, nodes, strokes, and fills.
 - **Tasks:** SVG vector layer type, pen/path creation, anchor/handle node foundation, stroke/fill styling, vector selection & transforms, `.mfproj` persistence.
 - **Deliverables:** SVG vector layer engine integrated over Canvas 2D stage.
 - **Acceptance Criteria:** Vector objects remain resolution-independent and editable after reopening.
 
-## PHASE 18 — Vector Editing and SVG Asset Support
-- **Status:** Not started
+## PHASE 18 — Vector Editing, Intersect Eraser & SVG Asset Support
+- **Status:** Verified (Bezier anchor & handle node editor (`A`), Clip Studio–style Vector Intersect Eraser (`K`) trimming overhanging strokes to exact intersection points, Z-ordering & grouping, strictly sanitized SVG import blocking XXE/DTD/scripts/event handlers, and standards-compliant SVG export verified via unit & live browser tests in AI Studio)
 - **Dependencies:** Phase 17
-- **Purpose:** Full vector node editing, grouping, ordering, and safe SVG import/export.
-- **Tasks:** Node selection/movement, Bezier path editing, grouping, Z-ordering, strict sanitized SVG import, standards-compliant SVG export.
+- **Purpose:** Full vector node editing, Clip Studio–style vector intersect eraser, Line/Color Art sub-layer separation, grouping, ordering, and safe SVG import/export.
+- **Tasks:** Node selection/movement, Bezier path editing, Vector Intersect Eraser (erase stroke up to intersection), Line Art / Color Art sub-layers per cel, grouping, Z-ordering, strict sanitized SVG import, standards-compliant SVG export.
 - **Deliverables:** Vector editor toolset and sanitized SVG serializer/parser.
-- **Acceptance Criteria:** Valid SVGs import cleanly; exported SVGs open in external tools; unsafe SVG scripts/entities are stripped/rejected.
+- **Acceptance Criteria:** Valid SVGs import cleanly; intersect eraser trims overhang cleanly; unsafe SVG scripts/entities are stripped/rejected.
 
 ## PHASE 19 — Scene and Composition Management
 - **Status:** Not started
@@ -202,13 +201,13 @@
 - **Deliverables:** Scene manager panel and multi-scene document routing.
 - **Acceptance Criteria:** Switching scenes preserves independent timelines and layers accurately.
 
-## PHASE 20 — Camera and Motion Controls
+## PHASE 20 — Multiplane 2.5D Camera and Motion Controls
 - **Status:** Not started
 - **Dependencies:** Phase 16, Phase 19
-- **Purpose:** Animatable 2D camera framing (position, zoom, rotation) synchronized with preview and export.
-- **Tasks:** Camera object, pan/zoom/rotation keyframes, camera framing overlay, camera preview mode, reset camera, animation evaluation.
-- **Deliverables:** 2D camera controller and viewport framing renderer.
-- **Acceptance Criteria:** Camera transforms drive actual composition rendering and match export framing.
+- **Purpose:** Animatable 2.5D multiplane camera framing (position, zoom, rotation, per-layer Z-depth parallax) synchronized with preview and export.
+- **Tasks:** Camera object, pan/zoom/rotation keyframes, per-layer Z-depth parallax calculation, broadcast safe-zone camera framing overlay, camera preview mode, shake/damping presets, reset camera, animation evaluation.
+- **Deliverables:** Multiplane 2.5D camera controller and viewport framing renderer.
+- **Acceptance Criteria:** Camera transforms and Z-depth parallax drive actual composition rendering and match export framing.
 
 ## PHASE 21 — Masks and Clipping
 - **Status:** Not started
@@ -234,21 +233,21 @@
 - **Deliverables:** Character component manager and instancing engine.
 - **Acceptance Criteria:** Reusable components retain editable properties and survive reload.
 
-## PHASE 24 — Character Rigging and Bone System
+## PHASE 24 — Character Rigging, Smart Bones & Drawing Substitutions
 - **Status:** Not started
 - **Dependencies:** Phase 23
-- **Purpose:** Hierarchical 2D skeletal bone system with parent-child kinematics and character binding.
-- **Tasks:** Bone data model, parent-child hierarchy, bone creation/editing/selection, bone overlay visualization, binding parts to bones, rig persistence.
-- **Deliverables:** 2D bone rigging engine and skeleton overlay.
-- **Acceptance Criteria:** Moving parent bones propagates transforms cleanly to bound children; rigs persist.
+- **Purpose:** Hierarchical 2D skeletal bone system with parent-child kinematics, Smart Bone pose dials, and frame-by-frame drawing substitutions (mouths/hands/eyes).
+- **Tasks:** Bone data model, parent-child hierarchy, bone creation/editing/selection, bone overlay visualization, binding parts to bones, Smart Bone action dials, Drawing Substitution picker, rig persistence.
+- **Deliverables:** 2D bone rigging engine, substitution picker, and skeleton overlay.
+- **Acceptance Criteria:** Moving parent bones propagates transforms cleanly to bound children; substitutions swap cleanly per frame; rigs persist.
 
-## PHASE 25 — Inverse Kinematics and Deformation
+## PHASE 25 — Inverse Kinematics, Mesh & Curver Deformation
 - **Status:** Not started
 - **Dependencies:** Phase 24
-- **Purpose:** 2D IK solver with joint constraints and mesh/cage deformation foundation.
-- **Tasks:** 2-bone/FABRIK IK solver, angular joint constraints, IK target handles, deformation cage/mesh representation, keyframe integration, live preview.
-- **Deliverables:** IK solver module and deformation renderer.
-- **Acceptance Criteria:** IK targets pose limbs within joint limits predictably and persist in project files.
+- **Purpose:** 2D IK solver with joint constraints and interactive mesh/cage/curver deformation.
+- **Tasks:** 2-bone/FABRIK IK solver, angular joint constraints, IK target handles, deformation cage/mesh and spline curver representation, keyframe integration, live preview.
+- **Deliverables:** IK solver module and mesh/curver deformation renderer.
+- **Acceptance Criteria:** IK targets pose limbs within joint limits predictably; mesh/curver warps persist in project files.
 
 ## PHASE 26 — Advanced Animation Editing and Motion Paths
 - **Status:** Not started
@@ -266,13 +265,13 @@
 - **Deliverables:** Audio track engine and validated Rust/Web audio importer.
 - **Acceptance Criteria:** Valid audio imports cleanly; unsupported/corrupt files return clear errors; tracks persist.
 
-## PHASE 28 — Audio Synchronization and Sound Workflow
+## PHASE 28 — Audio Synchronization, Scrubbing & Lip-Sync Phoneme Chart
 - **Status:** Not started
 - **Dependencies:** Phase 27, Phase 10
-- **Purpose:** Real waveform visualization and frame-accurate audio/animation synchronization.
-- **Tasks:** PCM waveform extraction & rendering, playback clock sync, audio scrubbing, multi-clip mixing, volume/gain controls, export audio mixdown foundation.
-- **Deliverables:** Waveform renderer and synchronized audio playback engine.
-- **Acceptance Criteria:** Waveforms match real audio data; seeking and playback stay frame-synchronized.
+- **Purpose:** Real waveform visualization, frame-accurate audio scrubbing, and traditional Preston Blair 9-phoneme lip-sync mouth charting.
+- **Tasks:** PCM waveform extraction & rendering, playback clock sync, frame-by-frame audio scrubbing, Lip-Sync phoneme chart & mouth substitution mapping, multi-clip mixing, volume/gain controls, export audio mixdown foundation.
+- **Deliverables:** Waveform renderer, synchronized audio playback engine, and lip-sync chart.
+- **Acceptance Criteria:** Waveforms match real audio data; seeking, audio scrubbing, and mouth charts stay frame-synchronized.
 
 ## PHASE 29 — Asset Library and Resource Management
 - **Status:** Not started
@@ -345,3 +344,27 @@
 - **Tasks:** Final Windows metadata & icons, NSIS/MSI installer config, GitHub Actions release workflow, artifact generation & upload, final README, roadmap, verification report, and release notes.
 - **Deliverables:** Windows executable + installer artifacts via GitHub Actions and complete release documentation.
 - **Acceptance Criteria:** GitHub Actions Windows build completes cleanly; executable, installer, and reports uploaded as artifacts; manual Windows verification status reported separately.
+
+## PHASE 38 — Traditional X-Sheet, Timing Charts & Out-of-Pegs Light Table
+- **Status:** Not started
+- **Dependencies:** Phase 10, Phase 15
+- **Purpose:** Provide traditional vertical Exposure Sheet (X-Sheet) editing synchronized with the Dope Sheet, plus TVPaint/Toon Boom–style Out-of-Pegs ("Shift & Trace") Light Table transformations and timing chart stamps.
+- **Tasks:** Dual X-Sheet / Dope Sheet switchable panel, cel exposure columns with dialogue/camera notes, Out-of-Pegs temporary onion-skin ghost translate/rotate/scale with instant peg reset, Halves/Thirds/Slow-In/Slow-Out visual timing chart annotations on Key cels.
+- **Deliverables:** Synchronized X-Sheet panel, Out-of-Pegs transform controller, and timing chart overlay.
+- **Acceptance Criteria:** Out-of-Pegs shifts onion reference cels cleanly without modifying stored frame pixels; X-Sheet edits sync bidirectionally with the Timeline.
+
+## PHASE 39 — Linked Live Style Palettes & Textured Paper/Bristle Brush Engine
+- **Status:** Not started
+- **Dependencies:** Phase 12, Phase 13, Phase 14
+- **Purpose:** Enable global non-destructive recoloring via OpenToonz/Harmony–style Linked Studio Palettes and organic TVPaint/Krita–style paper grain and dual-bristle textured brushes.
+- **Tasks:** Indexed style-palette cel layer mode (changing a swatch recolors every frame automatically + Day/Night/Sunset palette swaps), procedural & tileable paper grain textures, dual-tip bristle stamps, tilt azimuth response, wet-edge smudge blending.
+- **Deliverables:** Linked Style Palette engine and textured brush pipeline.
+- **Acceptance Criteria:** Updating a linked swatch updates all referencing frames deterministically; paper grain and bristle brushes remain smooth at interactive framerates.
+
+## PHASE 40 — Radial Quick Pie Menu, Workspace Presets & Pen Express Studio
+- **Status:** Not started
+- **Dependencies:** Phase 35
+- **Purpose:** Deliver ultra-fast pen-first ergonomics with an on-canvas Radial Quick Pie Menu, task-specific workspace presets, a floating Reference Sheet window, and stylus tilt/barrel button customization.
+- **Tasks:** Hold-key/right-click cursor-centered Radial Pie Menu (presets, color wheel, mirror flip, rotation reset, cel insert), switchable workspace layouts (`Rough Animation`, `Clean-Up & Ink`, `Color & Compositing`, `Storyboard`), detachable PureRef-style floating reference image viewer, Windows Ink / Wintab pressure curve calibration per tool.
+- **Deliverables:** Radial Pie Menu, workspace layout preset manager, floating reference window, and stylus calibration dialog.
+- **Acceptance Criteria:** Core drawing and flipping actions execute rapidly without moving the pen to panel edges; custom workspace presets persist across restarts.

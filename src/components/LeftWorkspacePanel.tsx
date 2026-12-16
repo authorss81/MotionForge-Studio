@@ -17,27 +17,44 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { ProjectDocument, RecoveryEntry } from '../types/project';
+import type { BlendMode, ProjectDocument, RecoveryEntry } from '../types/project';
 import { getCelAtFrame } from '../utils/frameOps';
-import { getActiveLayer, getActiveScene } from '../utils/layerOps';
+import { LAYER_COLOR_TAGS, getActiveLayer, getActiveScene } from '../utils/layerOps';
+import { StudioSlider } from './ui/StudioSlider';
 
 interface LeftWorkspacePanelProps {
   width: number;
   project: ProjectDocument | null;
   recoveries: RecoveryEntry[];
+  soloLayerId: string | null;
   onSelectLayer: (layerId: string) => void;
   onAddLayer: () => void;
+  onAddVectorLayer: () => void;
   onDuplicateLayer: (layerId: string) => void;
   onDeleteLayer: (layerId: string) => void;
   onRenameLayer: (layerId: string, nextName: string) => void;
   onReorderLayer: (layerId: string, direction: 'up' | 'down') => void;
   onToggleLayerVisibility: (layerId: string) => void;
   onToggleLayerLock: (layerId: string) => void;
+  onToggleLayerAlphaLock: (layerId: string) => void;
+  onToggleLayerReference: (layerId: string) => void;
+  onToggleSoloLayer: (layerId: string) => void;
   onSetLayerOpacity: (layerId: string, opacity: number) => void;
+  onSetLayerBlendMode: (layerId: string, blendMode: BlendMode) => void;
+  onSetLayerColorTag: (layerId: string, colorTag: string | null) => void;
   onTriggerAutosaveNow: () => void;
   onRestoreRecovery: (projectId: string) => void;
   onDiscardRecovery: (projectId: string) => void;
 }
+
+const BLEND_MODE_OPTIONS: readonly { value: BlendMode; label: string }[] = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'multiply', label: 'Multiply' },
+  { value: 'screen', label: 'Screen' },
+  { value: 'overlay', label: 'Overlay' },
+  { value: 'darken', label: 'Darken' },
+  { value: 'lighten', label: 'Lighten' },
+];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) {
@@ -63,15 +80,22 @@ export function LeftWorkspacePanel({
   width,
   project,
   recoveries,
+  soloLayerId,
   onSelectLayer,
   onAddLayer,
+  onAddVectorLayer,
   onDuplicateLayer,
   onDeleteLayer,
   onRenameLayer,
   onReorderLayer,
   onToggleLayerVisibility,
   onToggleLayerLock,
+  onToggleLayerAlphaLock,
+  onToggleLayerReference,
+  onToggleSoloLayer,
   onSetLayerOpacity,
+  onSetLayerBlendMode,
+  onSetLayerColorTag,
   onTriggerAutosaveNow,
   onRestoreRecovery,
   onDiscardRecovery,
@@ -83,7 +107,6 @@ export function LeftWorkspacePanel({
   const activeScene = project ? getActiveScene(project) : null;
   const activeLayer = project ? getActiveLayer(project) : null;
 
-  // Display highest Z-order layer at top of list (industry-standard layer stack order)
   const displayLayers = activeScene ? [...activeScene.layers].reverse() : [];
   const activeLayerZIndex =
     activeScene && activeLayer
@@ -116,14 +139,14 @@ export function LeftWorkspacePanel({
       <div
         role="tablist"
         aria-label="Left panel views"
-        className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2"
+        className="flex h-8 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'layers'}
           onClick={() => setActiveTab('layers')}
-          className={`flex-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`flex-1 rounded px-2 py-0.5 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
             activeTab === 'layers'
               ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -136,7 +159,7 @@ export function LeftWorkspacePanel({
           role="tab"
           aria-selected={activeTab === 'recovery'}
           onClick={() => setActiveTab('recovery')}
-          className={`flex-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`flex-1 rounded px-2 py-0.5 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
             activeTab === 'recovery'
               ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -150,17 +173,29 @@ export function LeftWorkspacePanel({
         project && activeScene ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {/* Layer action toolbar */}
-            <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5">
-              <div className="flex items-center gap-0.5">
+            <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={onAddLayer}
+                  data-testid="add-raster-layer-btn"
                   aria-label="Add raster layer"
                   title="Add Raster Layer"
-                  className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent)] px-2 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap"
+                  className="inline-flex h-6 items-center gap-1 rounded bg-[var(--accent)] px-1.5 text-[10.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap"
                 >
                   <Plus className="h-3 w-3" aria-hidden="true" />
-                  <span>Layer</span>
+                  <span>Raster</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onAddVectorLayer}
+                  data-testid="add-vector-layer-btn"
+                  aria-label="Add vector layer"
+                  title="Add Vector Layer (Resolution-Independent)"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-1.5 text-[10.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] whitespace-nowrap"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>Vector</span>
                 </button>
                 <button
                   type="button"
@@ -208,29 +243,128 @@ export function LeftWorkspacePanel({
               </div>
             </div>
 
-            {/* Active Layer Opacity Control */}
+            {/* Active Layer Compositing Controls: Blend Mode, Alpha Lock, Opacity StudioSlider, Color Tag */}
             {activeLayer && (
-              <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 py-2 space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="truncate font-medium text-[var(--text-secondary)]">
-                    Opacity · {activeLayer.name}
-                  </span>
-                  <span className="font-studio-mono text-[var(--text-primary)]">
-                    {Math.round(activeLayer.opacity * 100)}%
-                  </span>
+              <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2.5 py-2 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Active layer blend mode"
+                    data-testid="layer-blend-mode-select"
+                    value={activeLayer.blendMode}
+                    onChange={(event) =>
+                      onSetLayerBlendMode(activeLayer.id, event.target.value as BlendMode)
+                    }
+                    className="studio-select h-6 min-w-0 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-2 text-[11px] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  >
+                    {BLEND_MODE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    data-testid="layer-reference-toggle"
+                    aria-label={
+                      activeLayer.isReference
+                        ? `Unmark ${activeLayer.name} as Reference Layer`
+                        : `Mark ${activeLayer.name} as Reference Layer`
+                    }
+                    aria-pressed={Boolean(activeLayer.isReference)}
+                    title="Reference Layer — Use this layer as Fill boundary when painting below"
+                    onClick={() => onToggleLayerReference(activeLayer.id)}
+                    className={`inline-flex h-6 items-center justify-center rounded border px-1.5 font-studio-mono text-[10px] font-semibold transition-colors ${
+                      activeLayer.isReference
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    REF
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="layer-alpha-lock-btn"
+                    aria-label={
+                      activeLayer.alphaLock
+                        ? `Disable Alpha Lock on ${activeLayer.name}`
+                        : `Enable Alpha Lock on ${activeLayer.name}`
+                    }
+                    aria-pressed={Boolean(activeLayer.alphaLock)}
+                    title="Alpha Lock — Paint only inside existing opaque pixels"
+                    onClick={() => onToggleLayerAlphaLock(activeLayer.id)}
+                    className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 font-studio-mono text-[10.5px] font-semibold transition-colors ${
+                      activeLayer.alphaLock
+                        ? 'border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span>α</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="layer-solo-btn"
+                    aria-label={
+                      soloLayerId === activeLayer.id
+                        ? `Unsolo ${activeLayer.name}`
+                        : `Solo ${activeLayer.name}`
+                    }
+                    aria-pressed={soloLayerId === activeLayer.id}
+                    title="Solo Layer (S)"
+                    onClick={() => onToggleSoloLayer(activeLayer.id)}
+                    className={`inline-flex h-6 items-center justify-center rounded border px-1.5 font-studio-mono text-[10.5px] font-semibold transition-colors ${
+                      soloLayerId === activeLayer.id
+                        ? 'border-[var(--playhead)] bg-[var(--playhead)]/20 text-[var(--playhead)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    S
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  aria-label="Active layer opacity"
+
+                <StudioSlider
+                  label="Opacity"
+                  ariaLabel="Active layer opacity"
+                  testId="layer-opacity-slider"
+                  value={Math.round(activeLayer.opacity * 100)}
                   min={0}
                   max={100}
                   step={1}
-                  value={Math.round(activeLayer.opacity * 100)}
-                  onChange={(event) =>
-                    onSetLayerOpacity(activeLayer.id, Number(event.target.value) / 100)
-                  }
-                  className="w-full accent-[var(--accent)]"
+                  unit="%"
+                  defaultValue={100}
+                  compact
+                  onChange={(val) => onSetLayerOpacity(activeLayer.id, val / 100)}
                 />
+
+                {/* Track Color Tag Dots */}
+                <div className="flex items-center justify-between pt-0.5">
+                  <span className="text-[10px] font-medium text-[var(--text-muted)]">Track Tag</span>
+                  <div className="flex items-center gap-1" role="group" aria-label="Layer color tag">
+                    {LAYER_COLOR_TAGS.map((tag) => {
+                      const selected = (activeLayer.colorTag ?? null) === tag.color;
+                      return (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          title={tag.label}
+                          aria-label={`Set layer color tag to ${tag.label}`}
+                          aria-pressed={selected}
+                          onClick={() => onSetLayerColorTag(activeLayer.id, tag.color)}
+                          style={{
+                            backgroundColor: tag.color ?? 'transparent',
+                          }}
+                          className={`h-3.5 w-3.5 rounded-full border transition-transform ${
+                            selected
+                              ? 'scale-110 border-[var(--text-primary)] ring-1 ring-[var(--accent)]'
+                              : 'border-[var(--border-strong)] opacity-75 hover:opacity-100'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -239,9 +373,11 @@ export function LeftWorkspacePanel({
               <div className="mb-1 flex items-center justify-between px-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                 <span className="flex items-center gap-1">
                   <Layers className="h-3 w-3" aria-hidden="true" />
-                  <span>Top to Bottom</span>
+                  <span>Stack</span>
                 </span>
-                <span className="font-studio-mono">Frame {project.timeline.currentFrame}</span>
+                <span className="font-studio-mono">
+                  {soloLayerId ? 'SOLO · ' : ''}F{project.timeline.currentFrame}
+                </span>
               </div>
 
               <ul aria-label="Layer stack" className="space-y-1">
@@ -249,16 +385,23 @@ export function LeftWorkspacePanel({
                   const isSelected = activeLayer?.id === layer.id;
                   const celAtCurrent = getCelAtFrame(layer, project.timeline.currentFrame);
                   const isRenaming = renamingLayerId === layer.id;
+                  const isSoloed = soloLayerId === layer.id;
+                  const dimmedBySolo = soloLayerId !== null && !isSoloed;
 
                   return (
                     <li
                       key={layer.id}
                       data-testid={`layer-row-${layer.name}`}
+                      style={
+                        layer.colorTag
+                          ? { borderLeftColor: layer.colorTag, borderLeftWidth: '3px' }
+                          : undefined
+                      }
                       className={`rounded border transition-colors ${
                         isSelected
                           ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-chrome)] hover:border-[var(--border-strong)]'
-                      }`}
+                      } ${dimmedBySolo ? 'opacity-50' : ''}`}
                     >
                       <div className="flex items-center gap-1.5 px-1.5 py-1.5">
                         {/* Visibility toggle */}
@@ -286,7 +429,7 @@ export function LeftWorkspacePanel({
                           type="button"
                           onClick={() => onSelectLayer(layer.id)}
                           aria-label={`Select layer ${layer.name}`}
-                          className="relative flex h-6 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[var(--border-strong)] bg-[#e4e4e4]"
+                          className="relative flex h-6 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-[var(--border-strong)] bg-[#e8e8e8]"
                         >
                           {celAtCurrent?.imageDataUrl ? (
                             <img
@@ -296,7 +439,7 @@ export function LeftWorkspacePanel({
                               className="h-full w-full object-contain"
                             />
                           ) : (
-                            <span className="text-[9px] font-studio-mono text-[#777777]">—</span>
+                            <span className="text-[9px] font-studio-mono text-[#888888]">—</span>
                           )}
                         </button>
 
@@ -346,18 +489,55 @@ export function LeftWorkspacePanel({
                             onDoubleClick={() => beginRename(layer.id, layer.name)}
                             className="min-w-0 flex-1 text-left"
                           >
-                            <p
-                              className={`truncate text-xs ${
-                                isSelected
-                                  ? 'font-semibold text-[var(--text-primary)]'
-                                  : 'font-medium text-[var(--text-primary)]'
-                              } ${!layer.visible ? 'opacity-55 line-through' : ''}`}
-                            >
-                              {layer.name}
-                            </p>
+                            <div className="flex items-center gap-1">
+                              <p
+                                className={`truncate text-xs ${
+                                  isSelected
+                                    ? 'font-semibold text-[var(--text-primary)]'
+                                    : 'font-medium text-[var(--text-primary)]'
+                                } ${!layer.visible ? 'opacity-55 line-through' : ''}`}
+                              >
+                                {layer.name}
+                              </p>
+                              {layer.kind === 'vector' && (
+                                <span
+                                  title="Vector Layer"
+                                  className="shrink-0 rounded-xs border border-[var(--accent)]/50 bg-[var(--accent-subtle)] px-1 font-studio-mono text-[8.5px] font-semibold text-[var(--accent)]"
+                                >
+                                  VEC
+                                </span>
+                              )}
+                              {layer.isReference && (
+                                <span
+                                  title="Reference Layer for Fill"
+                                  className="shrink-0 rounded-xs bg-[var(--accent)] px-1 font-studio-mono text-[8.5px] font-semibold text-[var(--accent-text)]"
+                                >
+                                  REF
+                                </span>
+                              )}
+                              {layer.alphaLock && (
+                                <span
+                                  title="Alpha Locked"
+                                  className="shrink-0 rounded-xs bg-[var(--accent-subtle)] px-1 font-studio-mono text-[9px] font-semibold text-[var(--accent)]"
+                                >
+                                  α
+                                </span>
+                              )}
+                              {isSoloed && (
+                                <span
+                                  title="Solo Active"
+                                  className="shrink-0 rounded-xs bg-[var(--playhead)]/20 px-1 font-studio-mono text-[9px] font-semibold text-[var(--playhead)]"
+                                >
+                                  S
+                                </span>
+                              )}
+                            </div>
                             <p className="font-studio-mono text-[10px] text-[var(--text-muted)]">
-                              {Math.round(layer.opacity * 100)}% · {layer.cels.length}{' '}
-                              {layer.cels.length === 1 ? 'cel' : 'cels'}
+                              {layer.blendMode !== 'normal' ? `${layer.blendMode} · ` : ''}
+                              {Math.round(layer.opacity * 100)}% · {layer.cels.length}c
+                              {layer.kind === 'vector'
+                                ? ` · ${celAtCurrent?.vectorShapes?.length ?? 0}v`
+                                : ''}
                             </p>
                           </button>
                         )}
@@ -403,14 +583,14 @@ export function LeftWorkspacePanel({
             </div>
 
             {/* Active Scene summary footer */}
-            <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+            <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 truncate">
                   <Clapperboard className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
                   <span className="truncate">{activeScene.name}</span>
                 </span>
-                <span className="font-studio-mono text-[var(--text-muted)] shrink-0">
-                  {activeScene.durationFrames}f · .mfproj v1
+                <span className="font-studio-mono text-[10.5px] text-[var(--text-muted)] shrink-0">
+                  {activeScene.durationFrames}f · .mfproj
                 </span>
               </div>
             </div>
@@ -419,8 +599,8 @@ export function LeftWorkspacePanel({
           <div className="flex-1 p-4 text-xs text-[var(--text-secondary)]">
             <p className="font-medium text-[var(--text-primary)]">No active document</p>
             <p className="mt-1.5 leading-relaxed">
-              Open or create a project from the Project Library to manage raster layers, visibility,
-              opacity, and drawing order.
+              Open or create a project from the Project Library to manage raster layers, blend
+              modes, alpha lock, and drawing order.
             </p>
           </div>
         )

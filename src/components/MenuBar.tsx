@@ -21,6 +21,8 @@ interface MenuGroup {
 
 interface MenuBarProps {
   hasProject: boolean;
+  projectSummary?: string | null;
+  isDirty?: boolean;
   canDeleteLayer: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -29,6 +31,9 @@ interface MenuBarProps {
   isPlaying: boolean;
   loopPlayback: boolean;
   onionSkinEnabled: boolean;
+  canvasFlippedX: boolean;
+  showSafeZones: boolean;
+  soloLayerActive: boolean;
   layout: WorkspaceLayoutPreferences;
   theme: ThemePreference;
   onOpenProjectLibrary: () => void;
@@ -46,6 +51,7 @@ interface MenuBarProps {
   onAddLayer: () => void;
   onDuplicateLayer: () => void;
   onDeleteLayer: () => void;
+  onToggleSoloLayer: () => void;
   onTogglePlay: () => void;
   onStopPlayback: () => void;
   onToggleLoop: () => void;
@@ -55,6 +61,10 @@ interface MenuBarProps {
   onFitView: () => void;
   onActualSize: () => void;
   onCenterCanvas: () => void;
+  onToggleFlipCanvasH: () => void;
+  onRotateCanvasCw: () => void;
+  onResetCanvasOrientation: () => void;
+  onToggleSafeZones: () => void;
   onOpenPreferences: () => void;
   onToggleLeftPanel: () => void;
   onToggleRightPanel: () => void;
@@ -214,6 +224,14 @@ export function MenuBar(props: MenuBarProps) {
           label: 'Duplicate Active Layer',
           disabled: !props.hasProject,
           onSelect: props.onDuplicateLayer,
+        },
+        {
+          id: 'soloLayer',
+          label: 'Solo Active Layer',
+          shortcut: 'S',
+          disabled: !props.hasProject,
+          checked: props.soloLayerActive,
+          onSelect: props.onToggleSoloLayer,
           dividerAfter: true,
         },
         {
@@ -299,6 +317,29 @@ export function MenuBar(props: MenuBarProps) {
           dividerAfter: true,
         },
         {
+          id: 'flipH',
+          label: 'Mirror Canvas Horizontal',
+          shortcut: 'Shift+H',
+          disabled: !props.hasProject,
+          checked: props.canvasFlippedX,
+          onSelect: props.onToggleFlipCanvasH,
+        },
+        {
+          id: 'rotateCw',
+          label: 'Rotate Canvas +15°',
+          shortcut: 'R',
+          disabled: !props.hasProject,
+          onSelect: props.onRotateCanvasCw,
+        },
+        {
+          id: 'resetOrient',
+          label: 'Reset Rotation & Flip',
+          shortcut: 'Alt+R',
+          disabled: !props.hasProject,
+          onSelect: props.onResetCanvasOrientation,
+          dividerAfter: true,
+        },
+        {
           id: 'left',
           label: 'Layers & Recovery Panel',
           shortcut: 'Ctrl+1',
@@ -319,6 +360,13 @@ export function MenuBar(props: MenuBarProps) {
           checked: props.layout.timelinePanelVisible,
           onSelect: props.onToggleTimelinePanel,
           dividerAfter: true,
+        },
+        {
+          id: 'safeZones',
+          label: 'Animation Safe Zones',
+          shortcut: 'Shift+G',
+          checked: props.showSafeZones,
+          onSelect: props.onToggleSafeZones,
         },
         {
           id: 'grid',
@@ -370,13 +418,13 @@ export function MenuBar(props: MenuBarProps) {
   return (
     <header
       ref={barRef}
-      className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 select-none"
+      className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2.5 select-none"
     >
-      <div className="flex min-w-0 items-center gap-4">
+      <div className="flex min-w-0 items-center gap-3">
         <div className="flex shrink-0 items-center gap-2">
           <svg
-            width="16"
-            height="16"
+            width="15"
+            height="15"
             viewBox="0 0 24 24"
             fill="none"
             aria-hidden="true"
@@ -403,7 +451,7 @@ export function MenuBar(props: MenuBarProps) {
             />
             <path d="M12 17L14.5 19.5L12 22L9.5 19.5L12 17Z" fill="var(--playhead)" />
           </svg>
-          <span className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-tight text-[var(--text-primary)]">
+          <span className="shrink-0 whitespace-nowrap text-[12px] font-semibold tracking-tight text-[var(--text-primary)]">
             MotionForge Studio
           </span>
         </div>
@@ -423,7 +471,7 @@ export function MenuBar(props: MenuBarProps) {
                       setOpenMenuId(menu.id);
                     }
                   }}
-                  className={`shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[11.5px] font-medium transition-colors ${
                     isOpen
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -436,7 +484,7 @@ export function MenuBar(props: MenuBarProps) {
                   <div
                     role="menu"
                     aria-label={`${menu.label} menu`}
-                    className="absolute top-full left-0 z-40 mt-1 min-w-[240px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1 shadow-xl"
+                    className="absolute top-full left-0 z-40 mt-1 min-w-[248px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1 shadow-2xl"
                   >
                     {menu.items.map((item) => (
                       <div key={item.id}>
@@ -457,7 +505,7 @@ export function MenuBar(props: MenuBarProps) {
                             <span>{item.label}</span>
                           </span>
                           {item.shortcut && (
-                            <span className="font-studio-mono text-[11px] opacity-70 whitespace-nowrap">
+                            <span className="font-studio-mono text-[10.5px] opacity-70 whitespace-nowrap">
                               {item.shortcut}
                             </span>
                           )}
@@ -475,14 +523,23 @@ export function MenuBar(props: MenuBarProps) {
         </nav>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={props.onNewProject}
-          className="shrink-0 whitespace-nowrap rounded bg-[var(--accent)] px-3 py-1 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-hover)]"
-        >
-          New Project
-        </button>
+      {/* Quiet studio document identity bar (zero duplicate New Project button) */}
+      <div className="flex min-w-0 items-center gap-2">
+        {props.projectSummary ? (
+          <span className="flex items-center gap-1.5 truncate font-studio-mono text-[11px] text-[var(--text-secondary)]">
+            {props.isDirty && (
+              <span
+                aria-label="Unsaved changes"
+                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--playhead)]"
+              />
+            )}
+            <span className="truncate">{props.projectSummary}</span>
+          </span>
+        ) : (
+          <span className="font-studio-mono text-[10.5px] text-[var(--text-muted)]">
+            2D Animation Suite
+          </span>
+        )}
       </div>
     </header>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronFirst,
   ChevronLast,
@@ -16,21 +16,25 @@ import {
   Play,
   Plus,
   Repeat,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ProjectDocument } from '../types/project';
+import type { CelMarker, ProjectDocument } from '../types/project';
 import { getCelAtFrame, type FrameRange } from '../utils/frameOps';
 import { getActiveLayer, getActiveScene } from '../utils/layerOps';
 import {
   MAX_ONION_FRAMES,
   MIN_ONION_FRAMES,
+  getOnionSkinFrameIndicators,
   type OnionSkinSettings,
 } from '../utils/onionSkin';
 import type { PlaybackState } from '../utils/playback';
 import { formatTimecode } from '../utils/projectValidation';
+import { StudioSlider } from './ui/StudioSlider';
 
 interface TimelineFrameworkPanelProps {
   height: number;
@@ -45,14 +49,20 @@ interface TimelineFrameworkPanelProps {
   onTogglePlay: () => void;
   onStopPlayback: () => void;
   onToggleLoop: () => void;
+  onJumpPrevDrawnCel: () => void;
+  onJumpNextDrawnCel: () => void;
   onChangeOnionSkin: (partial: Partial<OnionSkinSettings>) => void;
   onCreateBlankCel: () => void;
   onDuplicateCel: () => void;
   onDeleteCel: () => void;
   onChangeCelHold: (delta: number) => void;
+  onSetCelDurationExact: (layerId: string, celFrame: number, nextDuration: number) => void;
+  onSetCelMarker: (marker: CelMarker) => void;
+  onExposeLayerOnTwos: () => void;
   onClearCelArtwork: () => void;
   onClearRangeArtwork: () => void;
   onDeleteRangeCels: () => void;
+  onToggleKeyframeAtCurrent: () => void;
 }
 
 interface CelContextMenuState {
@@ -61,6 +71,12 @@ interface CelContextMenuState {
   layerId: string;
   frame: number;
 }
+
+const MARKER_META: Record<Exclude<CelMarker, 'none'>, { short: string; label: string; colorVar: string }> = {
+  key: { short: 'K', label: 'Key Pose (1)', colorVar: 'var(--marker-key)' },
+  breakdown: { short: 'B', label: 'Breakdown (2)', colorVar: 'var(--marker-breakdown)' },
+  inbetween: { short: 'I', label: 'In-Between (3)', colorVar: 'var(--marker-inbetween)' },
+};
 
 export function TimelineFrameworkPanel({
   height,
@@ -75,14 +91,20 @@ export function TimelineFrameworkPanel({
   onTogglePlay,
   onStopPlayback,
   onToggleLoop,
+  onJumpPrevDrawnCel,
+  onJumpNextDrawnCel,
   onChangeOnionSkin,
   onCreateBlankCel,
   onDuplicateCel,
   onDeleteCel,
   onChangeCelHold,
+  onSetCelDurationExact,
+  onSetCelMarker,
+  onExposeLayerOnTwos,
   onClearCelArtwork,
   onClearRangeArtwork,
   onDeleteRangeCels,
+  onToggleKeyframeAtCurrent,
 }: TimelineFrameworkPanelProps) {
   const [onionPopoverOpen, setOnionPopoverOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<CelContextMenuState | null>(null);
@@ -92,6 +114,16 @@ export function TimelineFrameworkPanel({
   const rulerRef = useRef<HTMLDivElement>(null);
   const scrubbingRef = useRef(false);
   const onionAnchorRef = useRef<HTMLDivElement>(null);
+
+  // Direct drag-to-resize cel exposure handle state
+  const exposureDragRef = useRef<{
+    pointerId: number;
+    layerId: string;
+    celStartFrame: number;
+    initialDuration: number;
+    startClientX: number;
+    lastCommittedDuration: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!contextMenu && !onionPopoverOpen) return;
@@ -120,6 +152,18 @@ export function TimelineFrameworkPanel({
       window.removeEventListener('keydown', onKey);
     };
   }, [contextMenu, onionPopoverOpen]);
+
+  const onionIndicators = useMemo(() => {
+    if (!project || !onionSkin.enabled) {
+      return new Map<number, 'prev' | 'next'>();
+    }
+    return getOnionSkinFrameIndicators(
+      project.timeline.currentFrame,
+      project.settings.totalFrames,
+      onionSkin,
+      selectedRange ? { start: selectedRange.start, end: selectedRange.end } : null,
+    );
+  }, [project?.timeline.currentFrame, project?.settings.totalFrames, onionSkin, selectedRange]);
 
   if (!project) {
     return (
@@ -150,7 +194,6 @@ export function TimelineFrameworkPanel({
   const activeCel = activeLayer ? getCelAtFrame(activeLayer, currentFrame) : null;
   const activeLayerLocked = Boolean(activeLayer?.locked);
 
-  // Match LeftWorkspacePanel order: highest Z-order at top
   const displayLayers = [...activeScene.layers].reverse();
   const frameNumbers = Array.from({ length: displayedFrames }, (_, idx) => idx + 1);
 
@@ -183,7 +226,7 @@ export function TimelineFrameworkPanel({
       style={{ height: `${height}px` }}
       className="relative flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] select-none"
     >
-      {/* Timeline header: Phase 10 Playback + Onion Skinning + Phase 8/9 Cel Controls */}
+      {/* Timeline header: Transport + Drawn-Cel Flip + Onion Skin + Cel Markers + Exposure Controls */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2.5 overflow-x-auto">
         <div className="flex items-center gap-2 shrink-0">
           {/* Playback & Frame Transport */}
@@ -197,6 +240,15 @@ export function TimelineFrameworkPanel({
               className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
             >
               <ChevronFirst className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onJumpPrevDrawnCel}
+              aria-label="Previous drawn cel"
+              title="Previous Drawn Cel (Alt+,)"
+              className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            >
+              <SkipBack className="h-3 w-3" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -249,6 +301,15 @@ export function TimelineFrameworkPanel({
             </button>
             <button
               type="button"
+              onClick={onJumpNextDrawnCel}
+              aria-label="Next drawn cel"
+              title="Next Drawn Cel (Alt+.)"
+              className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            >
+              <SkipForward className="h-3 w-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               onClick={() => onSelectFrame(totalFrames)}
               disabled={currentFrame >= totalFrames}
               aria-label="Last frame"
@@ -277,20 +338,19 @@ export function TimelineFrameworkPanel({
             data-testid="timeline-frame-readout"
             className="font-studio-mono text-[11px] font-semibold text-[var(--playhead)] whitespace-nowrap"
           >
-            F{currentFrame} / {totalFrames}
+            F{currentFrame}/{totalFrames}
           </span>
           <span className="font-studio-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
-            {timecode} · {project.settings.fps} fps
+            {timecode} · {project.settings.fps}fps
           </span>
 
-          {/* Selected Range indicator */}
           {selectedRange && (
             <div
               data-testid="timeline-range-indicator"
               className="inline-flex h-5 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-subtle)] px-1.5 font-studio-mono text-[10px] text-[var(--text-primary)] whitespace-nowrap"
             >
               <span>
-                Range F{selectedRange.start}–F{selectedRange.end}
+                F{selectedRange.start}–F{selectedRange.end}
               </span>
               <button
                 type="button"
@@ -304,7 +364,7 @@ export function TimelineFrameworkPanel({
           )}
         </div>
 
-        {/* Phase 10 Onion Skinning + Phase 8/9 Cel Actions */}
+        {/* Onion Skinning + Cel Pose Markers + Cel Timing Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Onion Skin toggle + config popover */}
           <div ref={onionAnchorRef} className="relative flex items-center">
@@ -329,7 +389,7 @@ export function TimelineFrameworkPanel({
               aria-label="Onion skin settings"
               aria-expanded={onionPopoverOpen}
               onClick={() => setOnionPopoverOpen((prev) => !prev)}
-              title="Configure Onion Skinning"
+              title="Configure Onion Skinning (0–5 frames + Loop Wrap)"
               className="flex h-6 w-5 items-center justify-center rounded-r border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
@@ -337,6 +397,37 @@ export function TimelineFrameworkPanel({
           </div>
 
           <div className="h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+
+          {/* Key / Breakdown / In-Between Pose Tagging */}
+          <div
+            className="flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5"
+            role="group"
+            aria-label="Cel pose marker"
+          >
+            {(['key', 'breakdown', 'inbetween'] as const).map((kind) => {
+              const meta = MARKER_META[kind];
+              const isActive = activeCel?.marker === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  disabled={!activeCel || activeLayerLocked}
+                  data-testid={`cel-marker-${kind}-btn`}
+                  aria-pressed={isActive}
+                  title={meta.label}
+                  onClick={() => onSetCelMarker(isActive ? 'none' : kind)}
+                  style={isActive ? { backgroundColor: meta.colorVar, color: '#FFFFFF' } : undefined}
+                  className={`flex h-5 w-5 items-center justify-center rounded-xs font-studio-mono text-[10px] font-bold transition-colors disabled:opacity-35 ${
+                    isActive
+                      ? ''
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {meta.short}
+                </button>
+              );
+            })}
+          </div>
 
           <button
             type="button"
@@ -346,7 +437,7 @@ export function TimelineFrameworkPanel({
             className={actionBtn}
           >
             <FilePlus className="h-3 w-3" aria-hidden="true" />
-            <span>Blank Cel</span>
+            <span>Blank</span>
           </button>
 
           <button
@@ -357,7 +448,7 @@ export function TimelineFrameworkPanel({
             className={actionBtn}
           >
             <CopyPlus className="h-3 w-3" aria-hidden="true" />
-            <span>Duplicate</span>
+            <span>Dup</span>
           </button>
 
           <div className="flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-0.5">
@@ -373,9 +464,9 @@ export function TimelineFrameworkPanel({
             </button>
             <span
               data-testid="active-cel-hold-readout"
-              className="px-1.5 font-studio-mono text-[11px] text-[var(--text-primary)] whitespace-nowrap"
+              className="px-1 font-studio-mono text-[10.5px] text-[var(--text-primary)] whitespace-nowrap"
             >
-              Hold {activeCel ? `${activeCel.durationFrames}f` : '0f'}
+              {activeCel ? `${activeCel.durationFrames}f` : '0f'}
             </span>
             <button
               type="button"
@@ -391,13 +482,35 @@ export function TimelineFrameworkPanel({
 
           <button
             type="button"
-            disabled={(!activeCel?.imageDataUrl && !selectedRange) || activeLayerLocked}
+            disabled={!activeLayer || activeLayer.cels.length === 0 || activeLayerLocked}
+            onClick={onExposeLayerOnTwos}
+            title="Expose all cels on active layer on 2s (classic 12fps animation timing)"
+            className={`${actionBtn} font-studio-mono`}
+          >
+            2s
+          </button>
+
+          <button
+            type="button"
+            disabled={!activeLayer || activeLayerLocked}
+            data-testid="timeline-keyframe-toggle-btn"
+            onClick={onToggleKeyframeAtCurrent}
+            title="Set or Clear Transform Keyframe at Current Frame"
+            className={`${actionBtn} font-studio-mono`}
+          >
+            <span className="text-[var(--playhead)]">◆</span>
+            <span>Key</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={(!activeCel?.imageDataUrl && !(activeCel?.vectorShapes?.length) && !selectedRange) || activeLayerLocked}
             onClick={selectedRange ? onClearRangeArtwork : onClearCelArtwork}
             title={selectedRange ? 'Clear Artwork in Selected Range' : 'Clear Artwork on Current Cel'}
+            aria-label="Clear cel artwork"
             className={actionBtn}
           >
             <Eraser className="h-3 w-3" aria-hidden="true" />
-            <span>Clear</span>
           </button>
 
           <button
@@ -413,30 +526,29 @@ export function TimelineFrameworkPanel({
 
           <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
 
-          <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] shrink-0">
-            <span className="sr-only">Timeline cell width</span>
-            <input
-              type="range"
-              aria-label="Timeline zoom"
+          <div className="w-20 shrink-0">
+            <StudioSlider
+              ariaLabel="Timeline zoom"
+              value={cellWidth}
               min={16}
               max={44}
               step={2}
-              value={cellWidth}
-              onChange={(event) => onChangeZoom(Number(event.target.value))}
-              className="w-14 accent-[var(--accent)]"
+              unit="px"
+              defaultValue={20}
+              compact
+              onChange={onChangeZoom}
             />
-            <span className="w-7 text-right font-studio-mono">{cellWidth}px</span>
-          </label>
+          </div>
         </div>
       </div>
 
-      {/* Onion Skin Popover (positioned cleanly above timeline bar) */}
+      {/* Onion Skin Popover with StudioSliders + Loop Wrap */}
       {onionPopoverOpen && (
         <div
           role="dialog"
           aria-label="Onion skin settings"
           onMouseDown={(event) => event.stopPropagation()}
-          className="absolute right-40 bottom-[calc(100%-34px)] z-30 w-60 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] p-3 text-xs shadow-xl space-y-2.5"
+          className="absolute right-44 bottom-[calc(100%-34px)] z-30 w-64 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] p-3 text-xs shadow-2xl space-y-2.5"
         >
           <div className="flex items-center justify-between">
             <span className="font-semibold text-[var(--text-primary)]">Onion Skinning</span>
@@ -451,94 +563,71 @@ export function TimelineFrameworkPanel({
             </label>
           </div>
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                <span
-                  aria-hidden="true"
-                  style={{ backgroundColor: onionSkin.prevColor }}
-                  className="inline-block h-2.5 w-2.5 rounded-xs"
-                />
-                Previous frames
-              </span>
-              <span className="font-studio-mono text-[var(--text-primary)]">
-                {onionSkin.prevFrames}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Previous onion skin frames"
-              min={MIN_ONION_FRAMES}
-              max={MAX_ONION_FRAMES}
-              step={1}
-              value={onionSkin.prevFrames}
-              onChange={(event) => onChangeOnionSkin({ prevFrames: Number(event.target.value) })}
-              className="w-full accent-[var(--accent)]"
-            />
-          </div>
+          <StudioSlider
+            label="Prev (Blue)"
+            ariaLabel="Previous onion skin frames"
+            value={onionSkin.prevFrames}
+            min={MIN_ONION_FRAMES}
+            max={MAX_ONION_FRAMES}
+            step={1}
+            unit="f"
+            defaultValue={2}
+            compact
+            onChange={(val) => onChangeOnionSkin({ prevFrames: val })}
+          />
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                <span
-                  aria-hidden="true"
-                  style={{ backgroundColor: onionSkin.nextColor }}
-                  className="inline-block h-2.5 w-2.5 rounded-xs"
-                />
-                Next frames
-              </span>
-              <span className="font-studio-mono text-[var(--text-primary)]">
-                {onionSkin.nextFrames}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Next onion skin frames"
-              min={MIN_ONION_FRAMES}
-              max={MAX_ONION_FRAMES}
-              step={1}
-              value={onionSkin.nextFrames}
-              onChange={(event) => onChangeOnionSkin({ nextFrames: Number(event.target.value) })}
-              className="w-full accent-[var(--accent)]"
-            />
-          </div>
+          <StudioSlider
+            label="Next (Green)"
+            ariaLabel="Next onion skin frames"
+            value={onionSkin.nextFrames}
+            min={MIN_ONION_FRAMES}
+            max={MAX_ONION_FRAMES}
+            step={1}
+            unit="f"
+            defaultValue={1}
+            compact
+            onChange={(val) => onChangeOnionSkin({ nextFrames: val })}
+          />
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[var(--text-secondary)]">Ghost Opacity</span>
-              <span className="font-studio-mono text-[var(--text-primary)]">
-                {Math.round(onionSkin.baseOpacity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Onion skin opacity"
-              min={10}
-              max={80}
-              step={5}
-              value={Math.round(onionSkin.baseOpacity * 100)}
-              onChange={(event) =>
-                onChangeOnionSkin({ baseOpacity: Number(event.target.value) / 100 })
-              }
-              className="w-full accent-[var(--accent)]"
-            />
-          </div>
+          <StudioSlider
+            label="Ghost Opacity"
+            ariaLabel="Onion skin opacity"
+            value={Math.round(onionSkin.baseOpacity * 100)}
+            min={10}
+            max={80}
+            step={5}
+            unit="%"
+            defaultValue={36}
+            compact
+            onChange={(val) => onChangeOnionSkin({ baseOpacity: val / 100 })}
+          />
 
-          <label className="flex items-center gap-2 text-[11px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={onionSkin.onlyActiveLayer}
-              onChange={(event) => onChangeOnionSkin({ onlyActiveLayer: event.target.checked })}
-              className="h-3.5 w-3.5 accent-[var(--accent)]"
-            />
-            <span>Active layer only</span>
-          </label>
+          <div className="space-y-1.5 pt-0.5 border-t border-[var(--border-subtle)]">
+            <label className="flex items-center gap-2 text-[11px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={onionSkin.loopWrap}
+                onChange={(event) => onChangeOnionSkin({ loopWrap: event.target.checked })}
+                className="h-3.5 w-3.5 accent-[var(--accent)]"
+              />
+              <span>Loop-around cycle wrap</span>
+            </label>
+            <label className="flex items-center gap-2 text-[11px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={onionSkin.onlyActiveLayer}
+                onChange={(event) => onChangeOnionSkin({ onlyActiveLayer: event.target.checked })}
+                className="h-3.5 w-3.5 accent-[var(--accent)]"
+              />
+              <span>Active layer only</span>
+            </label>
+          </div>
         </div>
       )}
 
       <div className="flex flex-1 overflow-hidden">
         {/* Track header column (synced vertically with cel grid) */}
-        <div className="flex w-48 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+        <div className="flex w-44 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-panel)]">
           <div className="flex h-7 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 text-[11px] font-medium text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Layers className="h-3 w-3" aria-hidden="true" />
@@ -559,33 +648,56 @@ export function TimelineFrameworkPanel({
           >
             {displayLayers.map((layer) => {
               const selected = activeLayer?.id === layer.id;
+              const hasKeyframes = layer.keyframeTracks.some((t) => t.keyframes.length > 0);
               return (
-                <button
-                  key={layer.id}
-                  type="button"
-                  onClick={() => onSelectLayer(layer.id)}
-                  className={`flex h-8 w-full items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 text-left text-xs transition-colors ${
-                    selected
-                      ? 'bg-[var(--accent-subtle)] font-medium text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <span className={`truncate ${!layer.visible ? 'opacity-55 line-through' : ''}`}>
-                    {layer.name}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1 text-[var(--text-muted)]">
-                    {!layer.visible && <EyeOff className="h-3 w-3" aria-hidden="true" />}
-                    {layer.locked && (
-                      <Lock className="h-3 w-3 text-[var(--status-warn)]" aria-hidden="true" />
-                    )}
-                  </span>
-                </button>
+                <div key={layer.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectLayer(layer.id)}
+                    style={
+                      layer.colorTag
+                        ? { borderLeftColor: layer.colorTag, borderLeftWidth: '3px' }
+                        : undefined
+                    }
+                    className={`flex h-8 w-full items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5 text-left text-xs transition-colors ${
+                      selected
+                        ? 'bg-[var(--accent-subtle)] font-medium text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span className={`truncate ${!layer.visible ? 'opacity-55 line-through' : ''}`}>
+                      {layer.name}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-[var(--text-muted)]">
+                      {hasKeyframes && (
+                        <span
+                          title="Layer has Transform Keyframes"
+                          className="text-[10px] text-[var(--playhead)]"
+                        >
+                          ◆
+                        </span>
+                      )}
+                      {!layer.visible && <EyeOff className="h-3 w-3" aria-hidden="true" />}
+                      {layer.locked && (
+                        <Lock className="h-3 w-3 text-[var(--status-warn)]" aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+                  {hasKeyframes && (
+                    <div className="flex h-5 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)]/60 px-3 text-[9.5px] font-studio-mono text-[var(--text-muted)]">
+                      <span>◆ Transform Keys</span>
+                      <span>
+                        {new Set(layer.keyframeTracks.flatMap((t) => t.keyframes.map((k) => k.frameIndex))).size}k
+                      </span>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
         </div>
 
-        {/* Scrollable frame ruler (drag-to-scrub!) and cel grid */}
+        {/* Scrollable frame ruler (with Onion Brackets + scrub) and cel grid (with Drag-to-Resize handles + K/B/I tags) */}
         <div
           ref={gridScrollRef}
           onScroll={(event) => {
@@ -596,7 +708,7 @@ export function TimelineFrameworkPanel({
           className="flex-1 overflow-x-auto overflow-y-auto bg-[var(--bg-app)]"
         >
           <div style={{ width: `${displayedFrames * cellWidth}px`, minWidth: '100%' }}>
-            {/* Interactive drag-to-scrub Frame Ruler */}
+            {/* Interactive drag-to-scrub Frame Ruler with Onion-Skin Brackets */}
             <div
               ref={rulerRef}
               role="group"
@@ -624,6 +736,7 @@ export function TimelineFrameworkPanel({
             >
               {frameNumbers.map((frame) => {
                 const isCurrent = frame === currentFrame;
+                const onionDir = onionIndicators.get(frame);
                 const inRange =
                   selectedRange !== null &&
                   frame >= selectedRange.start &&
@@ -639,94 +752,247 @@ export function TimelineFrameworkPanel({
                     style={{ width: `${cellWidth}px` }}
                     className={`relative flex h-full shrink-0 items-center justify-center border-r border-[var(--border-subtle)] font-studio-mono text-[10px] transition-colors ${
                       isCurrent
-                        ? 'bg-[var(--playhead)] font-semibold text-[#141414]'
+                        ? 'bg-[var(--playhead)] font-bold text-[#141414]'
                         : inRange
                           ? 'bg-[var(--accent-subtle)] text-[var(--text-primary)]'
                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                     }`}
                   >
+                    {/* Visual Onion-Skin Range Bracket on Frame Ruler */}
+                    {onionDir && !isCurrent && (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          backgroundColor:
+                            onionDir === 'prev' ? onionSkin.prevColor : onionSkin.nextColor,
+                        }}
+                        className="pointer-events-none absolute top-0 inset-x-0 h-[3px]"
+                      />
+                    )}
                     {showLabel ? frame : ''}
                   </button>
                 );
               })}
             </div>
 
-            {/* Layer cel track rows */}
-            {displayLayers.map((layer) => (
-              <div
-                key={layer.id}
-                className="relative flex h-8 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]"
-              >
-                {frameNumbers.map((frame) => {
-                  const cel = getCelAtFrame(layer, frame);
-                  const isStart = cel !== null && cel.frameIndex === frame;
-                  const isHold = cel !== null && cel.frameIndex < frame;
-                  const hasArtwork = Boolean(cel?.imageDataUrl);
-                  const isCurrent = frame === currentFrame;
-                  const inRange =
-                    selectedRange !== null &&
-                    frame >= selectedRange.start &&
-                    frame <= selectedRange.end;
+            {/* Layer cel track rows + expandable transform keyframe rows */}
+            {displayLayers.map((layer) => {
+              const hasKeyframes = layer.keyframeTracks.some((t) => t.keyframes.length > 0);
+              const keyedFramesSet = hasKeyframes
+                ? new Set(layer.keyframeTracks.flatMap((t) => t.keyframes.map((k) => k.frameIndex)))
+                : null;
+              return (
+                <div key={layer.id}>
+                  <div className="relative flex h-8 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+                    {frameNumbers.map((frame) => {
+                      const cel = getCelAtFrame(layer, frame);
+                      const isStart = cel !== null && cel.frameIndex === frame;
+                      const isHold = cel !== null && cel.frameIndex < frame;
+                      const isCelEnd =
+                        cel !== null && frame === cel.frameIndex + cel.durationFrames - 1;
+                      const hasArtwork = Boolean(
+                        cel?.imageDataUrl || (cel?.vectorShapes && cel.vectorShapes.length > 0),
+                      );
+                      const isCurrent = frame === currentFrame;
+                      const inRange =
+                        selectedRange !== null &&
+                        frame >= selectedRange.start &&
+                        frame <= selectedRange.end;
+                      const markerColor =
+                        cel?.marker && cel.marker !== 'none'
+                          ? MARKER_META[cel.marker].colorVar
+                          : null;
 
-                  return (
-                    <button
-                      key={frame}
-                      type="button"
-                      onClick={(event) => {
-                        onSelectLayer(layer.id);
-                        handleFrameClick(frame, event.shiftKey);
-                      }}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        onSelectLayer(layer.id);
-                        onSelectFrame(frame);
-                        setContextMenu({
-                          x: event.clientX,
-                          y: event.clientY,
-                          layerId: layer.id,
-                          frame,
-                        });
-                      }}
-                      aria-label={`${layer.name}, frame ${frame}${cel ? (hasArtwork ? ', painted cel' : ', blank cel') : ', empty'}`}
-                      style={{ width: `${cellWidth}px` }}
-                      className={`relative flex h-full shrink-0 items-center justify-center border-r border-[var(--border-subtle)] transition-colors ${
-                        isCurrent
-                          ? 'bg-[var(--accent-subtle)]'
-                          : inRange
-                            ? 'bg-[var(--accent-subtle)]/60'
-                            : cel
-                              ? 'bg-[var(--bg-elevated)]'
-                              : 'hover:bg-[var(--bg-chrome)]'
-                      }`}
+                      return (
+                        <div
+                          key={frame}
+                          style={{ width: `${cellWidth}px` }}
+                          className="relative flex h-full shrink-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              onSelectLayer(layer.id);
+                              handleFrameClick(frame, event.shiftKey);
+                            }}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              onSelectLayer(layer.id);
+                              onSelectFrame(frame);
+                              setContextMenu({
+                                x: event.clientX,
+                                y: event.clientY,
+                                layerId: layer.id,
+                                frame,
+                              });
+                            }}
+                            aria-label={`${layer.name}, frame ${frame}${cel ? (hasArtwork ? ', painted cel' : ', blank cel') : ', empty'}`}
+                            className={`relative flex h-full w-full items-center justify-center border-r border-[var(--border-subtle)] transition-colors ${
+                              isCurrent
+                                ? 'bg-[var(--accent-subtle)]'
+                                : inRange
+                                  ? 'bg-[var(--accent-subtle)]/60'
+                                  : cel
+                                    ? 'bg-[var(--bg-elevated)]'
+                                    : 'hover:bg-[var(--bg-chrome)]'
+                            }`}
+                          >
+                            {markerColor && (
+                              <span
+                                aria-hidden="true"
+                                style={{ backgroundColor: markerColor }}
+                                className="pointer-events-none absolute top-0 inset-x-0 h-[2.5px]"
+                              />
+                            )}
+                            {isStart && cel?.marker === 'key' && (
+                              <span
+                                aria-hidden="true"
+                                style={{ backgroundColor: 'var(--marker-key)' }}
+                                className="h-2.5 w-2.5 rotate-45 rounded-[1px]"
+                              />
+                            )}
+                            {isStart && cel?.marker === 'breakdown' && (
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  borderColor: 'var(--marker-breakdown)',
+                                  backgroundColor: hasArtwork
+                                    ? 'var(--marker-breakdown)'
+                                    : 'transparent',
+                                }}
+                                className="h-2.5 w-2.5 rounded-full border-2"
+                              />
+                            )}
+                            {isStart &&
+                              cel?.marker !== 'key' &&
+                              cel?.marker !== 'breakdown' &&
+                              hasArtwork && (
+                                <span
+                                  aria-hidden="true"
+                                  style={
+                                    cel?.marker === 'inbetween'
+                                      ? { backgroundColor: 'var(--marker-inbetween)' }
+                                      : undefined
+                                  }
+                                  className="h-2.5 w-2.5 rounded-full bg-[var(--accent)]"
+                                />
+                              )}
+                            {isStart &&
+                              cel?.marker !== 'key' &&
+                              cel?.marker !== 'breakdown' &&
+                              !hasArtwork && (
+                                <span
+                                  aria-hidden="true"
+                                  className="h-2 w-2 rounded-full border border-[var(--text-secondary)]"
+                                />
+                              )}
+                            {isHold && (
+                              <span
+                                aria-hidden="true"
+                                className="h-[2px] w-full bg-[var(--text-muted)] opacity-55"
+                              />
+                            )}
+                          </button>
+
+                          {isCelEnd && cel && !layer.locked && (
+                            <div
+                              role="separator"
+                              aria-orientation="vertical"
+                              aria-label={`Drag to resize exposure for cel starting at frame ${cel.frameIndex}`}
+                              title="Drag horizontally to extend or shorten cel hold"
+                              onPointerDown={(event) => {
+                                event.stopPropagation();
+                                event.preventDefault();
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                                onSelectLayer(layer.id);
+                                exposureDragRef.current = {
+                                  pointerId: event.pointerId,
+                                  layerId: layer.id,
+                                  celStartFrame: cel.frameIndex,
+                                  initialDuration: cel.durationFrames,
+                                  startClientX: event.clientX,
+                                  lastCommittedDuration: cel.durationFrames,
+                                };
+                              }}
+                              onPointerMove={(event) => {
+                                const drag = exposureDragRef.current;
+                                if (!drag || drag.pointerId !== event.pointerId) return;
+                                const deltaFrames = Math.round(
+                                  (event.clientX - drag.startClientX) / cellWidth,
+                                );
+                                const nextDuration = Math.max(1, drag.initialDuration + deltaFrames);
+                                if (nextDuration !== drag.lastCommittedDuration) {
+                                  drag.lastCommittedDuration = nextDuration;
+                                  onSetCelDurationExact(
+                                    drag.layerId,
+                                    drag.celStartFrame,
+                                    nextDuration,
+                                  );
+                                }
+                              }}
+                              onPointerUp={(event) => {
+                                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                                  event.currentTarget.releasePointerCapture(event.pointerId);
+                                }
+                                exposureDragRef.current = null;
+                              }}
+                              onPointerCancel={(event) => {
+                                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                                  event.currentTarget.releasePointerCapture(event.pointerId);
+                                }
+                                exposureDragRef.current = null;
+                              }}
+                              className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-ew-resize hover:bg-[var(--accent)]/60"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Interactive Transform Keyframe Diamond Sub-Row */}
+                  {hasKeyframes && keyedFramesSet && (
+                    <div
+                      data-testid={`timeline-kf-row-${layer.name}`}
+                      className="flex h-5 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)]/45"
                     >
-                      {isStart && hasArtwork && (
-                        <span
-                          aria-hidden="true"
-                          className="h-2.5 w-2.5 rounded-full bg-[var(--accent)]"
-                        />
-                      )}
-                      {isStart && !hasArtwork && (
-                        <span
-                          aria-hidden="true"
-                          className="h-2 w-2 rounded-full border border-[var(--text-secondary)]"
-                        />
-                      )}
-                      {isHold && (
-                        <span
-                          aria-hidden="true"
-                          className="h-0.5 w-full bg-[var(--text-muted)] opacity-60"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+                      {frameNumbers.map((frame) => {
+                        const isKeyed = keyedFramesSet.has(frame);
+                        const isCurrent = frame === currentFrame;
+                        return (
+                          <button
+                            key={frame}
+                            type="button"
+                            onClick={() => {
+                              onSelectLayer(layer.id);
+                              onSelectFrame(frame);
+                            }}
+                            style={{ width: `${cellWidth}px` }}
+                            aria-label={`${layer.name} keyframe slot frame ${frame}${isKeyed ? ' (keyed)' : ''}`}
+                            className={`flex h-full shrink-0 items-center justify-center border-r border-[var(--border-subtle)] ${
+                              isCurrent ? 'bg-[var(--accent-subtle)]' : 'hover:bg-[var(--bg-elevated)]'
+                            }`}
+                          >
+                            {isKeyed && (
+                              <span
+                                aria-hidden="true"
+                                data-testid={`kf-diamond-${layer.name}-f${frame}`}
+                                className="h-2.5 w-2.5 rotate-45 rounded-[1px] border border-[#141414]/40 bg-[var(--playhead)] shadow-xs"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
 
-      {/* Phase 9 Right-Click Cel Context Menu */}
+      {/* Right-Click Cel Context Menu with Pose Markers & Timing */}
       {contextMenu && (
         <div
           role="menu"
@@ -734,15 +1000,15 @@ export function TimelineFrameworkPanel({
           data-testid="timeline-cel-context-menu"
           onMouseDown={(event) => event.stopPropagation()}
           style={{
-            left: `${Math.min(window.innerWidth - 212, Math.max(8, contextMenu.x + 4))}px`,
+            left: `${Math.min(window.innerWidth - 220, Math.max(8, contextMenu.x + 4))}px`,
             top: `${Math.max(
               8,
-              contextMenu.y > window.innerHeight - 260
-                ? contextMenu.y - (selectedRange ? 268 : 212)
+              contextMenu.y > window.innerHeight - 310
+                ? contextMenu.y - (selectedRange ? 330 : 280)
                 : contextMenu.y + 4,
             )}px`,
           }}
-          className="fixed z-50 w-52 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1 text-xs shadow-xl"
+          className="fixed z-50 w-54 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] py-1 text-xs shadow-2xl"
         >
           <div className="border-b border-[var(--border-subtle)] px-3 py-1 font-studio-mono text-[10px] text-[var(--text-muted)]">
             Frame {contextMenu.frame}
@@ -797,6 +1063,46 @@ export function TimelineFrameworkPanel({
           >
             <span>Reduce Hold (-1)</span>
             <span className="font-studio-mono text-[10px] opacity-70">Shift+F5</span>
+          </button>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={activeLayerLocked || !activeCel}
+            onClick={() => {
+              setContextMenu(null);
+              onSetCelMarker('key');
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-text)] disabled:opacity-40"
+          >
+            <span>Tag as Key Pose</span>
+            <span className="font-studio-mono text-[10px] opacity-70">1</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={activeLayerLocked || !activeCel}
+            onClick={() => {
+              setContextMenu(null);
+              onSetCelMarker('breakdown');
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-text)] disabled:opacity-40"
+          >
+            <span>Tag as Breakdown</span>
+            <span className="font-studio-mono text-[10px] opacity-70">2</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={activeLayerLocked || !activeCel}
+            onClick={() => {
+              setContextMenu(null);
+              onSetCelMarker('inbetween');
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-text)] disabled:opacity-40"
+          >
+            <span>Tag as In-Between</span>
+            <span className="font-studio-mono text-[10px] opacity-70">3</span>
           </button>
           <div className="my-1 border-t border-[var(--border-subtle)]" />
           <button

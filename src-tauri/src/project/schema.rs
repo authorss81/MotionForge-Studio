@@ -49,6 +49,66 @@ pub enum BlendMode {
     Lighten,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CelMarker {
+    None,
+    Key,
+    Breakdown,
+    Inbetween,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VectorSubLayer {
+    LineArt,
+    ColorArt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VectorShapeKind {
+    Path,
+    Rect,
+    Ellipse,
+    Line,
+    Polygon,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorNode {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_handle: Option<VectorPoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_handle: Option<VectorPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorShape {
+    pub id: String,
+    pub kind: VectorShapeKind,
+    pub sub_layer: VectorSubLayer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    pub nodes: Vec<VectorNode>,
+    pub closed: bool,
+    pub stroke_color: Option<String>,
+    pub stroke_width: f64,
+    pub fill_color: Option<String>,
+    pub opacity: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CelDocument {
@@ -58,6 +118,10 @@ pub struct CelDocument {
     pub asset_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker: Option<CelMarker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_shapes: Option<Vec<VectorShape>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +150,12 @@ pub struct LayerDocument {
     pub locked: bool,
     pub opacity: f64,
     pub blend_mode: BlendMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_lock: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_reference: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_tag: Option<String>,
     pub parent_id: Option<String>,
     pub cels: Vec<CelDocument>,
     pub keyframe_tracks: Vec<KeyframeTrack>,
@@ -194,6 +264,9 @@ impl ProjectDocument {
             locked: false,
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
+            alpha_lock: None,
+            is_reference: None,
+            color_tag: None,
             parent_id: None,
             cels: vec![CelDocument {
                 id: cel_id,
@@ -201,6 +274,8 @@ impl ProjectDocument {
                 duration_frames: 1,
                 asset_id: None,
                 image_data_url: None,
+                marker: None,
+                vector_shapes: None,
             }],
             keyframe_tracks: Vec::new(),
         };

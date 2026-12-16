@@ -126,3 +126,53 @@ test('rejects unsafe non-PNG data URLs embedded in cels', () => {
   assert.equal(check.valid, false);
   assert.ok(check.errors.some((e) => e.includes('embedded image data')));
 });
+
+test('validates keyframe easing curve bounds and vector shape payloads', () => {
+  const doc = createProjectDocument({
+    name: 'Keyframe Vector Security',
+    width: 640,
+    height: 480,
+    fps: 24,
+    totalFrames: 24,
+    backgroundColor: '#FFFFFF',
+    backgroundTransparent: false,
+  });
+
+  doc.scenes[0]!.layers[0]!.keyframeTracks = [
+    {
+      property: 'positionX',
+      keyframes: [
+        { id: 'kf_1', frameIndex: 1, value: 0, easing: 'cubic-bezier(2.5, 0, 0.5, 1)' },
+      ],
+    },
+  ];
+  const badBezier = validateProjectDocument(doc);
+  assert.equal(badBezier.valid, false);
+  assert.ok(badBezier.errors.some((e) => e.includes('easing')));
+
+  doc.scenes[0]!.layers[0]!.keyframeTracks = [
+    {
+      property: 'positionX',
+      keyframes: [
+        { id: 'kf_1', frameIndex: 1, value: 25, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1.0)' },
+      ],
+    },
+  ];
+  doc.scenes[0]!.layers[0]!.cels[0]!.vectorShapes = [
+    {
+      id: 'vshape_1',
+      kind: 'path',
+      subLayer: 'line-art',
+      nodes: [
+        { x: 10, y: 20 },
+        { x: 100, y: 80 },
+      ],
+      closed: false,
+      strokeColor: '#1A1A1A',
+      strokeWidth: 4,
+      fillColor: null,
+      opacity: 1,
+    },
+  ];
+  assert.equal(validateProjectDocument(doc).valid, true);
+});

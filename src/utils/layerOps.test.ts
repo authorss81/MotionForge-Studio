@@ -9,7 +9,10 @@ import {
   getActiveScene,
   renameLayer,
   reorderLayer,
+  setLayerBlendMode,
+  setLayerColorTag,
   setLayerOpacity,
+  toggleLayerAlphaLock,
   toggleLayerLock,
   toggleLayerVisibility,
 } from './layerOps';
@@ -32,38 +35,52 @@ test('adds, renames, reorders, duplicates, and deletes layers while keeping docu
   const initialLayerId = getActiveLayer(doc)?.id;
   assert.ok(initialLayerId);
 
-  // Cannot delete the last remaining layer
   const blockedDelete = deleteLayer(doc, initialLayerId);
   assert.equal(getActiveScene(blockedDelete).layers.length, 1);
 
-  // Add second layer
   doc = addRasterLayer(doc, 'Ink Lineart');
   assert.equal(getActiveScene(doc).layers.length, 2);
   const inkLayer = getActiveLayer(doc);
   assert.equal(inkLayer?.name, 'Ink Lineart');
 
-  // Reorder down (below Layer 1)
   doc = reorderLayer(doc, inkLayer!.id, 'down');
   assert.equal(getActiveScene(doc).layers[0]?.id, inkLayer!.id);
   assert.equal(getActiveScene(doc).layers[1]?.id, initialLayerId);
 
-  // Rename and adjust opacity
   doc = renameLayer(doc, inkLayer!.id, 'Clean Ink');
   doc = setLayerOpacity(doc, inkLayer!.id, 0.75);
   const updatedInk = getActiveScene(doc).layers[0];
   assert.equal(updatedInk?.name, 'Clean Ink');
   assert.equal(updatedInk?.opacity, 0.75);
 
-  // Duplicate layer creates distinct layer & cel IDs
   doc = duplicateLayer(doc, inkLayer!.id);
   assert.equal(getActiveScene(doc).layers.length, 3);
   assert.equal(validateProjectDocument(doc).valid, true);
 
-  // Delete active copy falls back to a valid layer ID
   const activeCopyId = doc.timeline.activeLayerId!;
   doc = deleteLayer(doc, activeCopyId);
   assert.equal(getActiveScene(doc).layers.length, 2);
   assert.notEqual(doc.timeline.activeLayerId, activeCopyId);
+  assert.equal(validateProjectDocument(doc).valid, true);
+});
+
+test('supports Blend Modes, Alpha Lock, and Color Tags cleanly with hex validation', () => {
+  let doc = makeSampleDoc();
+  const layerId = getActiveLayer(doc)!.id;
+
+  doc = setLayerBlendMode(doc, layerId, 'multiply');
+  assert.equal(getActiveLayer(doc)?.blendMode, 'multiply');
+
+  doc = toggleLayerAlphaLock(doc, layerId);
+  assert.equal(getActiveLayer(doc)?.alphaLock, true);
+  doc = toggleLayerAlphaLock(doc, layerId);
+  assert.equal(getActiveLayer(doc)?.alphaLock, false);
+
+  doc = setLayerColorTag(doc, layerId, '#4A82F5');
+  assert.equal(getActiveLayer(doc)?.colorTag, '#4A82F5');
+  // Malicious or invalid tag string is ignored / cleared safely
+  doc = setLayerColorTag(doc, layerId, 'javascript:alert(1)');
+  assert.equal(getActiveLayer(doc)?.colorTag, null);
   assert.equal(validateProjectDocument(doc).valid, true);
 });
 

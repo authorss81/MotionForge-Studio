@@ -45,10 +45,13 @@ import {
   APP_VERSION,
   CURRENT_SCHEMA_VERSION,
   type AppInfo,
+  type BlendMode,
+  type CelMarker,
   type CreateProjectInput,
   type ProjectDocument,
   type RecentProjectEntry,
   type RecoveryEntry,
+  type VectorShape,
 } from './types/project';
 import {
   addColorToPalette,
@@ -76,28 +79,63 @@ import {
   type ToolSettings,
 } from './utils/drawingEngine';
 import {
+  DEFAULT_FILL_SETTINGS,
+  DEFAULT_SHAPE_SETTINGS,
+  type FillSettings,
+  type ShapeSettings,
+} from './utils/fillAndShapeEngine';
+import {
   clearCelImage,
   clearCelsInRange,
   createBlankCelAtFrame,
   deleteCelAtFrame,
   deleteCelsInRange,
   duplicateCelAtFrame,
+  exposeLayerOnTwos,
+  findNextDrawnFrame,
+  findPrevDrawnFrame,
+  getCelAtFrame,
   setCelDuration,
+  setCelMarker,
   updateCelImage,
   type FrameRange,
 } from './utils/frameOps';
 import {
+  deleteAllLayerKeyframesAtFrame,
+  deleteLayerKeyframe,
+  getKeyframeAtFrame,
+  setAllKeyframesEasingAtFrame,
+  setLayerKeyframe,
+  type AnimatableProperty,
+} from './utils/keyframeEngine';
+import {
   addRasterLayer,
+  addVectorLayer,
   deleteLayer,
   duplicateLayer,
   getActiveLayer,
   getActiveScene,
   renameLayer,
   reorderLayer,
+  setLayerBlendMode,
+  setLayerColorTag,
   setLayerOpacity,
+  toggleLayerAlphaLock,
   toggleLayerLock,
+  toggleLayerReference,
   toggleLayerVisibility,
 } from './utils/layerOps';
+import {
+  DEFAULT_VECTOR_SETTINGS,
+  MAX_SVG_IMPORT_BYTES,
+  deleteVectorShapeFromCel,
+  exportCelToSvg,
+  importSanitizedSvg,
+  reorderVectorShapeInCel,
+  setVectorShapesGroup,
+  updateCelVectorShapes,
+  type VectorToolSettings,
+} from './utils/vectorEngine';
 import {
   DEFAULT_ONION_SKIN_SETTINGS,
   clampOnionSkinSettings,
@@ -129,7 +167,10 @@ import { applyThemeToDocument, resolveTheme } from './utils/theme';
 import {
   centerViewport,
   computeActualSizeViewport,
+  resetViewportOrientation,
+  rotateViewport,
   stepZoom,
+  toggleFlipViewportX,
   type ViewportState,
 } from './utils/viewport';
 
@@ -179,6 +220,14 @@ export default function App() {
   const [selectedRange, setSelectedRange] = useState<FrameRange | null>(null);
   const [selection, setSelection] = useState<SelectionState | null>(null);
   const [transform, setTransform] = useState<TransformState | null>(null);
+  const [showSafeZones, setShowSafeZones] = useState(false);
+  const [soloLayerId, setSoloLayerId] = useState<string | null>(null);
+
+  // Phases 14–18 workspace state
+  const [fillSettings, setFillSettings] = useState<FillSettings>(DEFAULT_FILL_SETTINGS);
+  const [shapeSettings, setShapeSettings] = useState<ShapeSettings>(DEFAULT_SHAPE_SETTINGS);
+  const [vectorSettings, setVectorSettings] = useState<VectorToolSettings>(DEFAULT_VECTOR_SETTINGS);
+  const [selectedVectorShapeId, setSelectedVectorShapeId] = useState<string | null>(null);
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -189,6 +238,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const svgInputRef = useRef<HTMLInputElement>(null);
   const canvasStageRef = useRef<CanvasStageHandle>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
@@ -206,11 +256,13 @@ export default function App() {
     toolColorRef.current = toolSettings.color;
   }, [toolSettings.color]);
 
-  // Reset transient selection/range/playback whenever switching projects
+  // Reset transient selection/range/playback/solo whenever switching projects
   useEffect(() => {
     setSelection(null);
     setTransform(null);
     setSelectedRange(null);
+    setSoloLayerId(null);
+    setSelectedVectorShapeId(null);
     setPlayback((prev) => ({ ...prev, playing: false, rangeStart: null, rangeEnd: null }));
   }, [project?.id]);
 
@@ -421,10 +473,23 @@ export default function App() {
     });
   }, []);
 
-  // Phase 7: Raster Layer operations (all undoable)
+  // Phase 7 & 17: Raster & Vector Layer operations (all undoable)
   const handleAddLayer = useCallback(() => {
     updateProject((current) => addRasterLayer(current));
   }, [updateProject]);
+
+  const handleAddVectorLayer = useCallback(() => {
+    updateProject((current) => addVectorLayer(current));
+    setToolSettings((prev) => ({ ...prev, tool: 'vector-pen' }));
+    showNotice('Added Vector layer and switched to Vector Pen (V).');
+  }, [updateProject, showNotice]);
+
+  const handleToggleLayerReference = useCallback(
+    (layerId: string) => {
+      updateProject((current) => toggleLayerReference(current, layerId));
+    },
+    [updateProject],
+  );
 
   const handleDuplicateLayer = useCallback(
     (layerId?: string) => {
@@ -438,14 +503,19 @@ export default function App() {
 
   const handleDeleteLayer = useCallback(
     (layerId?: string) => {
+      let deletedId: string | undefined;
       updateProject((current) => {
         const scene = getActiveScene(current);
         if (scene.layers.length <= 1) {
           return current;
         }
         const targetId = layerId ?? getActiveLayer(current)?.id;
+        deletedId = targetId;
         return targetId ? deleteLayer(current, targetId) : current;
       });
+      if (deletedId) {
+        setSoloLayerId((prev) => (prev === deletedId ? null : prev));
+      }
     },
     [updateProject],
   );
@@ -478,9 +548,50 @@ export default function App() {
     [updateProject],
   );
 
+  const handleToggleLayerAlphaLock = useCallback(
+    (layerId: string) => {
+      updateProject((current) => toggleLayerAlphaLock(current, layerId));
+    },
+    [updateProject],
+  );
+
+  const handleToggleSoloLayer = useCallback(
+    (layerId?: string) => {
+      const targetId = layerId ?? activeLayer?.id ?? null;
+      if (!targetId) {
+        return;
+      }
+      setSoloLayerId((prev) => {
+        const next = prev === targetId ? null : targetId;
+        const targetLayer = activeScene?.layers.find((l) => l.id === targetId);
+        if (next && targetLayer) {
+          showNotice(`Soloing layer "${targetLayer.name}". Press S to exit.`);
+        } else {
+          showNotice('Exited layer solo mode.');
+        }
+        return next;
+      });
+    },
+    [activeLayer?.id, activeScene, showNotice],
+  );
+
   const handleSetLayerOpacity = useCallback(
     (layerId: string, opacity: number) => {
       updateProject((current) => setLayerOpacity(current, layerId, opacity));
+    },
+    [updateProject],
+  );
+
+  const handleSetLayerBlendMode = useCallback(
+    (layerId: string, blendMode: BlendMode) => {
+      updateProject((current) => setLayerBlendMode(current, layerId, blendMode));
+    },
+    [updateProject],
+  );
+
+  const handleSetLayerColorTag = useCallback(
+    (layerId: string, colorTag: string | null) => {
+      updateProject((current) => setLayerColorTag(current, layerId, colorTag));
     },
     [updateProject],
   );
@@ -501,6 +612,208 @@ export default function App() {
     },
     [updateProject],
   );
+
+  // Phases 15–16: Layer Property Keyframes & Easing handlers
+  const handleSetPropertyKeyframe = useCallback(
+    (property: AnimatableProperty, value: number) => {
+      if (!activeLayer || activeLayer.locked) return;
+      updateProject((current) =>
+        setLayerKeyframe(current, activeLayer.id, property, current.timeline.currentFrame, value),
+      );
+    },
+    [activeLayer, updateProject],
+  );
+
+  const handleTogglePropertyKeyframe = useCallback(
+    (property: AnimatableProperty, currentValue: number) => {
+      if (!activeLayer || activeLayer.locked || !project) return;
+      const frame = project.timeline.currentFrame;
+      const exists = getKeyframeAtFrame(activeLayer, property, frame) !== null;
+      updateProject((current) =>
+        exists
+          ? deleteLayerKeyframe(current, activeLayer.id, property, frame)
+          : setLayerKeyframe(current, activeLayer.id, property, frame, currentValue),
+      );
+    },
+    [activeLayer, project, updateProject],
+  );
+
+  const handleToggleAllTransformKeyframesAtCurrent = useCallback(() => {
+    if (!activeLayer || activeLayer.locked || !project) return;
+    const frame = project.timeline.currentFrame;
+    const hasPosX = getKeyframeAtFrame(activeLayer, 'positionX', frame) !== null;
+    updateProject((current) =>
+      hasPosX
+        ? deleteAllLayerKeyframesAtFrame(current, activeLayer.id, frame)
+        : setLayerKeyframe(
+            setLayerKeyframe(current, activeLayer.id, 'positionX', frame, 0),
+            activeLayer.id,
+            'positionY',
+            frame,
+            0,
+          ),
+    );
+  }, [activeLayer, project, updateProject]);
+
+  const handleDeleteAllKeyframesAtCurrent = useCallback(() => {
+    if (!activeLayer || activeLayer.locked || !project) return;
+    const frame = project.timeline.currentFrame;
+    updateProject((current) => deleteAllLayerKeyframesAtFrame(current, activeLayer.id, frame));
+    showNotice(`Cleared transform keyframes on frame ${frame}.`);
+  }, [activeLayer, project, updateProject, showNotice]);
+
+  const handleSetFrameEasing = useCallback(
+    (easing: string) => {
+      if (!activeLayer || activeLayer.locked || !project) return;
+      const frame = project.timeline.currentFrame;
+      updateProject((current) => setAllKeyframesEasingAtFrame(current, activeLayer.id, frame, easing));
+    },
+    [activeLayer, project, updateProject],
+  );
+
+  // Phases 17–18: Vector Shapes, Reorder, Grouping & Strictly Sanitized SVG Import / Export
+  const handleCommitVectorShapes = useCallback(
+    (layerId: string, frame: number, shapes: VectorShape[]) => {
+      updateProject((current) => updateCelVectorShapes(current, layerId, frame, () => shapes));
+      setColorStudio((prev) => {
+        const nextRecent = pushRecentColor(prev.recentColors, toolColorRef.current);
+        if (nextRecent[0] === prev.recentColors[0]) return prev;
+        const nextState = { ...prev, recentColors: nextRecent };
+        saveColorStudioState(nextState);
+        return nextState;
+      });
+    },
+    [updateProject],
+  );
+
+  const handleReorderVectorShape = useCallback(
+    (direction: 'forward' | 'backward') => {
+      if (!activeLayer || !selectedVectorShapeId || !project) return;
+      updateProject((current) =>
+        reorderVectorShapeInCel(
+          current,
+          activeLayer.id,
+          current.timeline.currentFrame,
+          selectedVectorShapeId,
+          direction,
+        ),
+      );
+    },
+    [activeLayer, selectedVectorShapeId, project, updateProject],
+  );
+
+  const handleToggleVectorShapeGroup = useCallback(() => {
+    if (!activeLayer || !selectedVectorShapeId || !project) return;
+    const cel = getCelAtFrame(activeLayer, project.timeline.currentFrame);
+    const shapes = cel?.vectorShapes ?? [];
+    const target = shapes.find((s) => s.id === selectedVectorShapeId);
+    if (!target) return;
+    const nextGroup = target.groupId ? null : `grp_${target.id}`;
+    const targetIds = target.groupId
+      ? shapes.filter((s) => s.groupId === target.groupId).map((s) => s.id)
+      : shapes.slice(-2).map((s) => s.id);
+    updateProject((current) =>
+      setVectorShapesGroup(
+        current,
+        activeLayer.id,
+        current.timeline.currentFrame,
+        targetIds,
+        nextGroup,
+      ),
+    );
+    showNotice(nextGroup ? 'Grouped vector shapes.' : 'Ungrouped vector shapes.');
+  }, [activeLayer, selectedVectorShapeId, project, updateProject, showNotice]);
+
+  const handleDeleteVectorShape = useCallback(() => {
+    if (!activeLayer || !selectedVectorShapeId || !project) return;
+    updateProject((current) =>
+      deleteVectorShapeFromCel(
+        current,
+        activeLayer.id,
+        current.timeline.currentFrame,
+        selectedVectorShapeId,
+      ),
+    );
+    setSelectedVectorShapeId(null);
+  }, [activeLayer, selectedVectorShapeId, project, updateProject]);
+
+  const handleSvgFileSelected = useCallback(
+    async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file || !project) return;
+      if (!file.name.toLowerCase().endsWith('.svg')) {
+        setErrorModal({
+          title: 'Unsupported File Type',
+          message: 'Please select a standard .svg vector file.',
+        });
+        return;
+      }
+      if (file.size > MAX_SVG_IMPORT_BYTES) {
+        setErrorModal({
+          title: 'SVG Too Large',
+          message: 'Selected SVG file exceeds the 2 MB import safety limit.',
+        });
+        return;
+      }
+      const text = await file.text();
+      const parsed = importSanitizedSvg(text, vectorSettings.subLayer);
+      if (!parsed.ok) {
+        setErrorModal({
+          title: 'Unsafe or Malformed SVG',
+          message: parsed.error ?? 'The selected SVG file could not be imported safely.',
+        });
+        return;
+      }
+      if (parsed.shapes.length === 0) {
+        setErrorModal({
+          title: 'Empty SVG',
+          message: 'No vector path or geometric shapes were found inside this SVG file.',
+        });
+        return;
+      }
+
+      updateProject((current) => {
+        let doc = current;
+        let targetLayer = getActiveLayer(doc);
+        if (!targetLayer || targetLayer.kind !== 'vector') {
+          doc = addVectorLayer(doc, file.name.replace(/\.svg$/i, '').slice(0, 32) || 'SVG Vector');
+          targetLayer = getActiveLayer(doc);
+        }
+        if (!targetLayer) return doc;
+        return updateCelVectorShapes(
+          doc,
+          targetLayer.id,
+          doc.timeline.currentFrame,
+          (existing) => [...existing, ...parsed.shapes],
+        );
+      });
+      setToolSettings((prev) => ({ ...prev, tool: 'vector-node' }));
+      showNotice(`Imported ${parsed.shapes.length} sanitized vector shape(s).`);
+    },
+    [project, vectorSettings.subLayer, updateProject, showNotice],
+  );
+
+  const handleExportActiveSvg = useCallback(() => {
+    if (!project || !activeLayer) return;
+    const cel = getCelAtFrame(activeLayer, project.timeline.currentFrame);
+    const shapes = cel?.vectorShapes ?? [];
+    if (shapes.length === 0) {
+      showNotice('No vector shapes on the active cel to export.');
+      return;
+    }
+    const svgText = exportCelToSvg(shapes, project.settings.width, project.settings.height);
+    const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${project.metadata.name.replace(/[^a-zA-Z0-9_-]+/g, '_')}_f${project.timeline.currentFrame}.svg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showNotice(`Exported ${shapes.length} vector shape(s) as SVG.`);
+  }, [project, activeLayer, showNotice]);
 
   // Phase 9: Frame range clear & delete
   const handleClearRangeArtwork = useCallback(() => {
@@ -854,6 +1167,80 @@ export default function App() {
     [project, activeLayer, updateProject, showNotice],
   );
 
+  const handleSetCelDurationExact = useCallback(
+    (layerId: string, celFrame: number, nextDuration: number) => {
+      if (!project) {
+        return;
+      }
+      const targetLayer = activeScene?.layers.find((l) => l.id === layerId);
+      if (targetLayer?.locked) {
+        showNotice(`Layer "${targetLayer.name}" is locked.`);
+        return;
+      }
+      updateProject((current) =>
+        setCelDuration(current, layerId, celFrame, { nextDuration }),
+      );
+    },
+    [project, activeScene, updateProject, showNotice],
+  );
+
+  const handleSetCelMarker = useCallback(
+    (marker: CelMarker) => {
+      if (!project || !activeLayer) {
+        return;
+      }
+      if (activeLayer.locked) {
+        showNotice(`Layer "${activeLayer.name}" is locked.`);
+        return;
+      }
+      updateProject((current) =>
+        setCelMarker(current, activeLayer.id, current.timeline.currentFrame, marker),
+      );
+      const label =
+        marker === 'none'
+          ? 'Cleared cel marker'
+          : `Tagged frame ${project.timeline.currentFrame} as ${marker.toUpperCase()}`;
+      showNotice(label);
+    },
+    [project, activeLayer, updateProject, showNotice],
+  );
+
+  const handleExposeLayerOnTwos = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    if (activeLayer.locked) {
+      showNotice(`Layer "${activeLayer.name}" is locked.`);
+      return;
+    }
+    updateProject((current) => exposeLayerOnTwos(current, activeLayer.id));
+    showNotice(`Exposed "${activeLayer.name}" on 2s.`);
+  }, [project, activeLayer, updateProject, showNotice]);
+
+  const handleJumpPrevDrawnCel = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    const prevFrame = findPrevDrawnFrame(activeLayer, project.timeline.currentFrame);
+    if (prevFrame !== null) {
+      handleSelectFrame(prevFrame);
+    } else {
+      showNotice('No previous drawn cel on active layer.');
+    }
+  }, [project, activeLayer, handleSelectFrame, showNotice]);
+
+  const handleJumpNextDrawnCel = useCallback(() => {
+    if (!project || !activeLayer) {
+      return;
+    }
+    const nextFrame = findNextDrawnFrame(activeLayer, project.timeline.currentFrame);
+    if (nextFrame !== null) {
+      handleSelectFrame(nextFrame);
+    } else {
+      showNotice('No next drawn cel on active layer.');
+    }
+  }, [project, activeLayer, handleSelectFrame, showNotice]);
+
   const handleClearCelArtwork = useCallback(() => {
     if (!project || !activeLayer) {
       return;
@@ -868,7 +1255,7 @@ export default function App() {
     showNotice(`Cleared artwork on "${activeLayer.name}", frame ${project.timeline.currentFrame}.`);
   }, [project, activeLayer, updateProject, showNotice]);
 
-  // Phase 5 Viewport commands
+  // Phase 5+ Viewport & Canvas Orientation commands
   const handleZoomIn = useCallback(() => {
     setViewport((prev) => ({ ...prev, zoom: stepZoom(prev.zoom, 'in') }));
   }, []);
@@ -888,6 +1275,31 @@ export default function App() {
   const handleCenterCanvas = useCallback(() => {
     setViewport((prev) => centerViewport(prev));
   }, []);
+
+  const handleToggleFlipCanvasH = useCallback(() => {
+    setViewport((prev) => {
+      const next = toggleFlipViewportX(prev);
+      showNotice(next.flippedX ? 'Canvas view mirrored horizontally.' : 'Canvas horizontal mirror off.');
+      return next;
+    });
+  }, [showNotice]);
+
+  const handleRotateCanvas = useCallback((deltaDeg: number) => {
+    setViewport((prev) => rotateViewport(prev, deltaDeg));
+  }, []);
+
+  const handleResetCanvasOrientation = useCallback(() => {
+    setViewport((prev) => resetViewportOrientation(prev));
+    showNotice('Reset canvas rotation and mirror view.');
+  }, [showNotice]);
+
+  const handleToggleSafeZones = useCallback(() => {
+    setShowSafeZones((prev) => {
+      const next = !prev;
+      showNotice(next ? 'Broadcast Action/Title Safe zones on.' : 'Broadcast Safe zones off.');
+      return next;
+    });
+  }, [showNotice]);
 
   const handleUndo = useCallback(() => {
     setHistory((prev) => {
@@ -1329,6 +1741,7 @@ export default function App() {
         matched.startsWith('tool.') ||
         matched.startsWith('view.') ||
         matched.startsWith('timeline.') ||
+        matched === 'workspace.soloLayer' ||
         matched === 'edit.selectAll' ||
         matched === 'edit.deselect' ||
         matched === 'edit.transform' ||
@@ -1368,7 +1781,11 @@ export default function App() {
           handleStartTransform();
           break;
         case 'edit.deleteSelection':
-          handleDeleteSelectionPixels();
+          if (selectedVectorShapeId && toolSettings.tool === 'vector-node') {
+            handleDeleteVectorShape();
+          } else {
+            handleDeleteSelectionPixels();
+          }
           break;
         case 'tool.brush':
           handleSelectTool('brush');
@@ -1378,6 +1795,21 @@ export default function App() {
           break;
         case 'tool.eraser':
           handleSelectTool('eraser');
+          break;
+        case 'tool.fill':
+          handleSelectTool('fill');
+          break;
+        case 'tool.shape':
+          handleSelectTool('shape');
+          break;
+        case 'tool.vectorPen':
+          handleSelectTool('vector-pen');
+          break;
+        case 'tool.vectorNode':
+          handleSelectTool('vector-node');
+          break;
+        case 'tool.vectorIntersectEraser':
+          handleSelectTool('vector-intersect-eraser');
           break;
         case 'tool.selectRect':
           handleSelectTool('select-rect');
@@ -1416,6 +1848,21 @@ export default function App() {
         case 'view.actual':
           handleActualSize();
           break;
+        case 'view.flipH':
+          handleToggleFlipCanvasH();
+          break;
+        case 'view.rotateCw':
+          handleRotateCanvas(15);
+          break;
+        case 'view.rotateCcw':
+          handleRotateCanvas(-15);
+          break;
+        case 'view.resetOrientation':
+          handleResetCanvasOrientation();
+          break;
+        case 'view.safeZones':
+          handleToggleSafeZones();
+          break;
         case 'timeline.playPause':
           handleTogglePlay();
           break;
@@ -1431,6 +1878,12 @@ export default function App() {
           if (project) {
             handleSelectFrame(project.timeline.currentFrame + 1);
           }
+          break;
+        case 'timeline.prevDrawn':
+          handleJumpPrevDrawnCel();
+          break;
+        case 'timeline.nextDrawn':
+          handleJumpNextDrawnCel();
           break;
         case 'timeline.firstFrame':
           handleSelectFrame(1);
@@ -1448,6 +1901,18 @@ export default function App() {
           break;
         case 'timeline.holdMinus':
           handleChangeCelHold(-1);
+          break;
+        case 'timeline.markKey':
+          handleSetCelMarker('key');
+          break;
+        case 'timeline.markBreakdown':
+          handleSetCelMarker('breakdown');
+          break;
+        case 'timeline.markInbetween':
+          handleSetCelMarker('inbetween');
+          break;
+        case 'workspace.soloLayer':
+          handleToggleSoloLayer();
           break;
         case 'workspace.prefs':
           setPreferencesOpen(true);
@@ -1490,17 +1955,28 @@ export default function App() {
     handleStartTransform,
     handleDeleteSelectionPixels,
     handleSelectTool,
+    selectedVectorShapeId,
+    toolSettings.tool,
+    handleDeleteVectorShape,
     handleSwapColors,
     handleResetColors,
     handleZoomIn,
     handleZoomOut,
     handleFitView,
     handleActualSize,
+    handleToggleFlipCanvasH,
+    handleRotateCanvas,
+    handleResetCanvasOrientation,
+    handleToggleSafeZones,
     handleTogglePlay,
     handleChangeOnionSkin,
     handleSelectFrame,
+    handleJumpPrevDrawnCel,
+    handleJumpNextDrawnCel,
     handleCreateBlankCel,
     handleChangeCelHold,
+    handleSetCelMarker,
+    handleToggleSoloLayer,
     updateLayout,
   ]);
 
@@ -1510,10 +1986,16 @@ export default function App() {
     !showingLibrary &&
     latestRecovery !== null &&
     (!project || project.id !== latestRecovery.projectId);
+  const projectSummary = project
+    ? `${project.metadata.name} · ${project.settings.width}×${project.settings.height} · ${project.settings.fps}fps`
+    : null;
+  const onionLoopBounds = selectedRange
+    ? { start: selectedRange.start, end: selectedRange.end }
+    : null;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]">
-      {/* Hidden browser file picker for opening .mfproj documents in web preview */}
+      {/* Hidden browser file pickers (.mfproj & .svg) */}
       <input
         ref={fileInputRef}
         type="file"
@@ -1523,9 +2005,21 @@ export default function App() {
         aria-hidden="true"
         tabIndex={-1}
       />
+      <input
+        ref={svgInputRef}
+        type="file"
+        data-testid="svg-import-input"
+        accept=".svg,image/svg+xml"
+        onChange={handleSvgFileSelected}
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+      />
 
       <MenuBar
         hasProject={project !== null}
+        projectSummary={projectSummary}
+        isDirty={isDirty}
         canDeleteLayer={canDeleteActiveLayer}
         canUndo={canUndo(history)}
         canRedo={canRedo(history)}
@@ -1534,6 +2028,9 @@ export default function App() {
         isPlaying={playback.playing}
         loopPlayback={playback.loop}
         onionSkinEnabled={onionSkin.enabled}
+        canvasFlippedX={Boolean(viewport.flippedX)}
+        showSafeZones={showSafeZones}
+        soloLayerActive={soloLayerId !== null}
         layout={preferences.layout}
         theme={preferences.theme}
         onOpenProjectLibrary={() => setShowProjectManager(true)}
@@ -1551,6 +2048,7 @@ export default function App() {
         onAddLayer={handleAddLayer}
         onDuplicateLayer={() => handleDuplicateLayer()}
         onDeleteLayer={() => handleDeleteLayer()}
+        onToggleSoloLayer={() => handleToggleSoloLayer()}
         onTogglePlay={handleTogglePlay}
         onStopPlayback={handleStopPlayback}
         onToggleLoop={handleToggleLoop}
@@ -1560,6 +2058,10 @@ export default function App() {
         onFitView={handleFitView}
         onActualSize={handleActualSize}
         onCenterCanvas={handleCenterCanvas}
+        onToggleFlipCanvasH={handleToggleFlipCanvasH}
+        onRotateCanvasCw={() => handleRotateCanvas(15)}
+        onResetCanvasOrientation={handleResetCanvasOrientation}
+        onToggleSafeZones={handleToggleSafeZones}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onToggleLeftPanel={() =>
           updateLayout((l) => ({ ...l, leftPanelVisible: !l.leftPanelVisible }))
@@ -1589,6 +2091,8 @@ export default function App() {
         isDirty={isDirty}
         canUndo={canUndo(history)}
         canRedo={canRedo(history)}
+        canvasFlippedX={Boolean(viewport.flippedX)}
+        showSafeZones={showSafeZones}
         layout={preferences.layout}
         theme={preferences.theme}
         onToggleProjectManager={() => {
@@ -1604,6 +2108,8 @@ export default function App() {
         onSaveProjectAs={() => void handleSave(true)}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onToggleFlipCanvasH={handleToggleFlipCanvasH}
+        onToggleSafeZones={handleToggleSafeZones}
         onToggleLeftPanel={() =>
           updateLayout((l) => ({ ...l, leftPanelVisible: !l.leftPanelVisible }))
         }
@@ -1688,15 +2194,22 @@ export default function App() {
                   width={preferences.layout.leftPanelWidth}
                   project={project}
                   recoveries={recoveries}
+                  soloLayerId={soloLayerId}
                   onSelectLayer={handleSelectLayer}
                   onAddLayer={handleAddLayer}
+                  onAddVectorLayer={handleAddVectorLayer}
                   onDuplicateLayer={handleDuplicateLayer}
                   onDeleteLayer={handleDeleteLayer}
                   onRenameLayer={handleRenameLayer}
                   onReorderLayer={handleReorderLayer}
                   onToggleLayerVisibility={handleToggleLayerVisibility}
                   onToggleLayerLock={handleToggleLayerLock}
+                  onToggleLayerAlphaLock={handleToggleLayerAlphaLock}
+                  onToggleLayerReference={handleToggleLayerReference}
+                  onToggleSoloLayer={handleToggleSoloLayer}
                   onSetLayerOpacity={handleSetLayerOpacity}
+                  onSetLayerBlendMode={handleSetLayerBlendMode}
+                  onSetLayerColorTag={handleSetLayerColorTag}
                   onTriggerAutosaveNow={() => void handleTriggerAutosaveNow()}
                   onRestoreRecovery={(projectId) =>
                     runGuardedAction({ type: 'restore', projectId })
@@ -1733,7 +2246,14 @@ export default function App() {
                 project={project}
                 showGrid={preferences.layout.showStageGrid}
                 showRulers={preferences.layout.showStageRulers}
+                showSafeZones={showSafeZones}
+                soloLayerId={soloLayerId}
+                onionLoopBounds={onionLoopBounds}
                 toolSettings={toolSettings}
+                fillSettings={fillSettings}
+                shapeSettings={shapeSettings}
+                vectorSettings={vectorSettings}
+                selectedVectorShapeId={selectedVectorShapeId}
                 onionSkin={onionSkin}
                 isPlaying={playback.playing}
                 selection={selection}
@@ -1743,8 +2263,10 @@ export default function App() {
                 onChangeViewport={setViewport}
                 onChangeSelection={setSelection}
                 onChangeTransform={setTransform}
+                onSelectVectorShape={setSelectedVectorShapeId}
                 onPickColor={handlePickColor}
                 onCommitCelStroke={handleCommitCelStroke}
+                onCommitVectorShapes={handleCommitVectorShapes}
                 onBlockedDraw={showNotice}
               />
             )}
@@ -1765,11 +2287,27 @@ export default function App() {
                   width={preferences.layout.rightPanelWidth}
                   project={project}
                   toolSettings={toolSettings}
+                  fillSettings={fillSettings}
+                  shapeSettings={shapeSettings}
+                  vectorSettings={vectorSettings}
+                  selectedVectorShapeId={selectedVectorShapeId}
                   brushPresets={allBrushPresets}
                   colorStudio={colorStudio}
                   selection={selection}
                   transform={transform}
                   onChangeToolSettings={setToolSettings}
+                  onChangeFillSettings={setFillSettings}
+                  onChangeShapeSettings={setShapeSettings}
+                  onChangeVectorSettings={setVectorSettings}
+                  onReorderVectorShape={handleReorderVectorShape}
+                  onToggleVectorShapeGroup={handleToggleVectorShapeGroup}
+                  onDeleteVectorShape={handleDeleteVectorShape}
+                  onImportSvgClick={() => svgInputRef.current?.click()}
+                  onExportSvgClick={handleExportActiveSvg}
+                  onSetPropertyKeyframe={handleSetPropertyKeyframe}
+                  onTogglePropertyKeyframe={handleTogglePropertyKeyframe}
+                  onDeleteAllKeyframesAtCurrent={handleDeleteAllKeyframesAtCurrent}
+                  onSetFrameEasing={handleSetFrameEasing}
                   onApplyBrushPreset={handleApplyBrushPreset}
                   onSaveCustomBrushPreset={handleSaveCustomBrushPreset}
                   onDeleteCustomBrushPreset={handleDeleteCustomBrushPreset}
@@ -1821,14 +2359,20 @@ export default function App() {
                 onTogglePlay={handleTogglePlay}
                 onStopPlayback={handleStopPlayback}
                 onToggleLoop={handleToggleLoop}
+                onJumpPrevDrawnCel={handleJumpPrevDrawnCel}
+                onJumpNextDrawnCel={handleJumpNextDrawnCel}
                 onChangeOnionSkin={handleChangeOnionSkin}
                 onCreateBlankCel={handleCreateBlankCel}
                 onDuplicateCel={handleDuplicateCel}
                 onDeleteCel={handleDeleteCel}
                 onChangeCelHold={handleChangeCelHold}
+                onSetCelDurationExact={handleSetCelDurationExact}
+                onSetCelMarker={handleSetCelMarker}
+                onExposeLayerOnTwos={handleExposeLayerOnTwos}
                 onClearCelArtwork={handleClearCelArtwork}
                 onClearRangeArtwork={handleClearRangeArtwork}
                 onDeleteRangeCels={handleDeleteRangeCels}
+                onToggleKeyframeAtCurrent={handleToggleAllTransformKeyframesAtCurrent}
               />
             </>
           )}

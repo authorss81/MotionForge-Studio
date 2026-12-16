@@ -15,30 +15,46 @@ import {
   Move,
   Plus,
   RotateCcw,
+  RotateCw,
   X,
 } from 'lucide-react';
-import type { ProjectDocument } from '../types/project';
+import type { ProjectDocument, VectorShape } from '../types/project';
 import { rgbToHex } from '../utils/colorSystem';
 import { loadImageElement } from '../utils/compositor';
 import {
   blendModeToCanvasComposite,
+  computeVelocityTaperPressure,
   drawDabOnContext,
   drawSmoothQuadraticSegmentOnContext,
   drawStrokeSegmentOnContext,
   midpointStrokePoint,
   normalizePointerPressure,
   smoothStrokePoint,
+  stepPulledStringPoint,
   type StrokePoint,
   type ToolSettings,
 } from '../utils/drawingEngine';
+import {
+  buildRegularPolygonVertices,
+  constrainShapeEndPoint,
+  drawGeometricShapeOnContext,
+  floodFillRgbaBuffer,
+  type FillSettings,
+  type ShapeSettings,
+} from '../utils/fillAndShapeEngine';
 import { getCelAtFrame } from '../utils/frameOps';
+import {
+  evaluateLayerTransformAtFrame,
+  isIdentityTransform,
+  type EvaluatedLayerTransform,
+} from '../utils/keyframeEngine';
 import { canEditLayer, getActiveLayer, getActiveScene } from '../utils/layerOps';
 import {
   computeOnionSkinEntries,
   renderTintedCelToOffscreen,
   type OnionSkinSettings,
 } from '../utils/onionSkin';
-import { isValidPngDataUrl } from '../utils/projectValidation';
+import { generateId, isValidPngDataUrl } from '../utils/projectValidation';
 import {
   clearSelectionPixelsOnCanvas,
   computeTransformedSelection,
@@ -56,12 +72,27 @@ import {
   type TransformState,
 } from '../utils/selectionOps';
 import {
+  buildSmoothVectorNodes,
+  buildVectorEllipseNodes,
+  buildVectorRectNodes,
+  eraseVectorSegmentToIntersection,
+  hitTestVectorNode,
+  hitTestVectorShape,
+  moveVectorNodePart,
+  renderVectorShapesOnContext,
+  translateVectorShape,
+  type VectorToolSettings,
+} from '../utils/vectorEngine';
+import {
   ZOOM_PRESETS,
+  canvasToScreen,
   centerViewport,
   computeActualSizeViewport,
   computeFitViewport,
   getRulerStep,
   getStageRect,
+  resetViewportOrientation,
+  rotateViewport,
   screenToCanvas,
   stepZoom,
   zoomAroundScreenPoint,
@@ -78,11 +109,55 @@ export interface CanvasStageHandle {
   deleteSelectionPixels: () => boolean;
 }
 
+function mapDocPointByLayerTransform(
+  pt: Point2D,
+  kf: EvaluatedLayerTransform,
+  docW: number,
+  docH: number,
+  inverse = false,
+): Point2D {
+  if (isIdentityTransform(kf)) return pt;
+  const cx = docW * 0.5;
+  const cy = docH * 0.5;
+  const rad = (kf.rotation * Math.PI) / 180;
+  const sx = Math.max(0.05, kf.scaleX / 100);
+  const sy = Math.max(0.05, kf.scaleY / 100);
+
+  if (!inverse) {
+    const dx = (pt.x - cx) * sx;
+    const dy = (pt.y - cy) * sy;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    return {
+      x: cx + kf.positionX + dx * c - dy * s,
+      y: cy + kf.positionY + dx * s + dy * c,
+    };
+  }
+
+  const tx = pt.x - cx - kf.positionX;
+  const ty = pt.y - cy - kf.positionY;
+  const c = Math.cos(-rad);
+  const s = Math.sin(-rad);
+  const rx = tx * c - ty * s;
+  const ry = tx * s + ty * c;
+  return {
+    x: cx + rx / sx,
+    y: cy + ry / sy,
+  };
+}
+
 interface CanvasStageProps {
   project: ProjectDocument;
   showGrid: boolean;
   showRulers: boolean;
+  showSafeZones: boolean;
+  soloLayerId: string | null;
+  onionLoopBounds: { start: number; end: number } | null;
   toolSettings: ToolSettings;
+  fillSettings: FillSettings;
+  shapeSettings: ShapeSettings;
+  vectorSettings: VectorToolSettings;
+  selectedVectorShapeId: string | null;
   onionSkin: OnionSkinSettings;
   isPlaying: boolean;
   selection: SelectionState | null;
@@ -92,8 +167,10 @@ interface CanvasStageProps {
   onChangeViewport: (next: ViewportState | ((prev: ViewportState) => ViewportState)) => void;
   onChangeSelection: (next: SelectionState | null) => void;
   onChangeTransform: (next: TransformState | null) => void;
+  onSelectVectorShape: (shapeId: string | null) => void;
   onPickColor: (hex: string) => void;
   onCommitCelStroke: (layerId: string, frame: number, pngDataUrl: string) => void;
+  onCommitVectorShapes: (layerId: string, frame: number, shapes: VectorShape[]) => void;
   onBlockedDraw: (reason: string) => void;
 }
 
@@ -102,7 +179,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     project,
     showGrid,
     showRulers,
+    showSafeZones,
+    soloLayerId,
+    onionLoopBounds,
     toolSettings,
+    fillSettings,
+    shapeSettings,
+    vectorSettings,
+    selectedVectorShapeId,
     onionSkin,
     isPlaying,
     selection,
@@ -112,8 +196,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     onChangeViewport,
     onChangeSelection,
     onChangeTransform,
+    onSelectVectorShape,
     onPickColor,
     onCommitCelStroke,
+    onCommitVectorShapes,
     onBlockedDraw,
   },
   ref,
@@ -127,16 +213,24 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
 
   // Offscreen caches & live stroke state (never triggers React re-renders at 60Hz)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const celCanvasCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const loadingUrlsRef = useRef<Set<string>>(new Set());
   const onionScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const vectorOnionScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const alphaLockScratchRef = useRef<HTMLCanvasElement | null>(null);
   const fittedProjectIdRef = useRef<string | null>(null);
   const antsPhaseRef = useRef(0);
 
-  // Phase 13 smooth quadratic Bézier stroke accumulator
+  // Live screen cursor & pulled-string tether refs (60fps canvas overlay without React re-renders)
+  const cursorScreenRef = useRef<{ x: number; y: number } | null>(null);
+  const liveStringTargetRef = useRef<Point2D | null>(null);
+
+  // Smooth quadratic Bézier + Pulled-String + Velocity Taper + Alpha-Lock stroke accumulator
   const activeStrokeRef = useRef<{
     pointerId: number;
     layerId: string;
     frame: number;
+    alphaLock: boolean;
     tool: ToolSettings;
     workingCanvas: HTMLCanvasElement;
     strokeCanvas: HTMLCanvasElement;
@@ -146,7 +240,47 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     cancelled: boolean;
   } | null>(null);
 
-  // Phase 11 live marquee / lasso drag state
+  // Phase 14: Live drag-to-fill & geometric shape drag state
+  const activeFillDragRef = useRef<{
+    pointerId: number;
+    layerId: string;
+    frame: number;
+    workingCanvas: HTMLCanvasElement;
+    refRgba: Uint8ClampedArray | null;
+    dirty: boolean;
+  } | null>(null);
+
+  const draftShapeRef = useRef<{
+    pointerId: number;
+    layerId: string;
+    frame: number;
+    start: Point2D;
+    current: Point2D;
+    shiftKey: boolean;
+  } | null>(null);
+
+  // Phases 17–18: Live vector pen / node edit / intersect eraser state
+  const liveVectorPenRef = useRef<{
+    pointerId: number;
+    layerId: string;
+    frame: number;
+    points: Point2D[];
+  } | null>(null);
+
+  const liveVectorEditRef = useRef<{
+    pointerId: number;
+    layerId: string;
+    frame: number;
+    mode: 'node' | 'shape' | 'erase';
+    shapeId: string | null;
+    nodeIndex: number;
+    part: 'anchor' | 'inHandle' | 'outHandle';
+    lastDoc: Point2D;
+    shapes: VectorShape[];
+    dirty: boolean;
+  } | null>(null);
+
+  // Live marquee / lasso drag state
   const draftSelectionRef = useRef<{
     pointerId: number;
     kind: 'rect' | 'lasso';
@@ -155,7 +289,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     points: Point2D[];
   } | null>(null);
 
-  // Phase 11 active floating transform buffers
+  // Active floating transform buffers
   const transformSessionRef = useRef<{
     layerId: string;
     frame: number;
@@ -197,6 +331,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         project.timeline.currentFrame,
         project.settings.totalFrames,
         onionSkin,
+        onionLoopBounds,
       );
       for (const entry of entries) {
         framesToLoad.add(entry.frame);
@@ -240,9 +375,16 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     return () => {
       active = false;
     };
-  }, [activeScene, project.timeline.currentFrame, project.settings.totalFrames, onionSkin, isPlaying]);
+  }, [
+    activeScene,
+    project.timeline.currentFrame,
+    project.settings.totalFrames,
+    onionSkin,
+    onionLoopBounds,
+    isPlaying,
+  ]);
 
-  // Helper: build a fresh working canvas containing the active cel pixels
+  // Helper: build a fresh working canvas containing the active cel pixels (synchronous, 0ms latency)
   const buildActiveCelCanvas = useCallback((): HTMLCanvasElement | null => {
     if (!activeLayer) return null;
     const docW = project.settings.width;
@@ -255,9 +397,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
 
     const existingCel = getCelAtFrame(activeLayer, project.timeline.currentFrame);
     if (existingCel?.imageDataUrl) {
-      const cached = imageCacheRef.current.get(existingCel.imageDataUrl);
-      if (cached && cached.complete && cached.naturalWidth > 0) {
-        wCtx.drawImage(cached, 0, 0, docW, docH);
+      const syncCanvas = celCanvasCacheRef.current.get(existingCel.imageDataUrl);
+      if (syncCanvas) {
+        wCtx.drawImage(syncCanvas, 0, 0, docW, docH);
+      } else {
+        const cached = imageCacheRef.current.get(existingCel.imageDataUrl);
+        if (cached && cached.complete && cached.naturalWidth > 0) {
+          wCtx.drawImage(cached, 0, 0, docW, docH);
+        }
       }
     }
     return working;
@@ -266,6 +413,21 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
   const prewarmAndCommit = useCallback(
     (layerId: string, frame: number, canvas: HTMLCanvasElement) => {
       const pngDataUrl = canvas.toDataURL('image/png');
+      // Store synchronous offscreen canvas clone immediately so rapid consecutive strokes NEVER lose artwork
+      const snapshot = document.createElement('canvas');
+      snapshot.width = canvas.width;
+      snapshot.height = canvas.height;
+      const snapCtx = snapshot.getContext('2d');
+      if (snapCtx) {
+        snapCtx.drawImage(canvas, 0, 0);
+        if (celCanvasCacheRef.current.size > 48) {
+          const oldestKey = celCanvasCacheRef.current.keys().next().value;
+          if (typeof oldestKey === 'string') {
+            celCanvasCacheRef.current.delete(oldestKey);
+          }
+        }
+        celCanvasCacheRef.current.set(pngDataUrl, snapshot);
+      }
       const prewarmImg = new Image();
       prewarmImg.onload = () => {
         imageCacheRef.current.set(pngDataUrl, prewarmImg);
@@ -353,11 +515,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     const rulerColor = styles.getPropertyValue('--bg-chrome').trim() || '#222222';
     const borderColor = styles.getPropertyValue('--border-strong').trim() || '#4a4a4a';
     const mutedText = styles.getPropertyValue('--text-muted').trim() || '#808080';
-    const accentColor = styles.getPropertyValue('--accent').trim() || '#3B78FF';
+    const accentColor = styles.getPropertyValue('--accent').trim() || '#4A82F5';
 
     const docW = project.settings.width;
     const docH = project.settings.height;
     const stage = getStageRect(viewport, cssWidth, cssHeight, docW, docH, rulerSize);
+    const rotRad = ((viewport.rotationDeg ?? 0) * Math.PI) / 180;
+    const isFlippedX = Boolean(viewport.flippedX);
 
     // Clip workspace drawing area outside rulers
     ctx.save();
@@ -370,26 +534,37 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     );
     ctx.clip();
 
+    // Rigid 2D Artboard Transform (handles pan, zoom, canvas rotation, and horizontal mirror flip)
+    ctx.save();
+    ctx.translate(stage.centerX, stage.centerY);
+    if (isFlippedX) {
+      ctx.scale(-1, 1);
+    }
+    if (rotRad !== 0) {
+      ctx.rotate(rotRad);
+    }
+    ctx.translate(-stage.width / 2, -stage.height / 2);
+
     // Subtle elevation shadow behind document artboard
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 4;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 5;
     ctx.fillStyle =
       backdropMode === 'light-paper'
         ? '#F6F5F1'
         : backdropMode === 'dark-matte'
-          ? '#1E1E1E'
+          ? '#1C1D20'
           : project.settings.backgroundTransparent
             ? '#ffffff'
             : project.settings.backgroundColor;
-    ctx.fillRect(stage.x, stage.y, stage.width, stage.height);
+    ctx.fillRect(0, 0, stage.width, stage.height);
     ctx.restore();
 
-    // Artboard background fill or crisp integer-aligned transparency checkerboard
+    // Clip artboard content strictly to document bounds (0..stage.width, 0..stage.height)
     ctx.save();
     ctx.beginPath();
-    ctx.rect(stage.x, stage.y, stage.width, stage.height);
+    ctx.rect(0, 0, stage.width, stage.height);
     ctx.clip();
 
     if (backdropMode === 'document' && project.settings.backgroundTransparent) {
@@ -398,8 +573,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       const rows = Math.ceil(stage.height / tile);
       for (let row = 0; row < rows; row += 1) {
         for (let col = 0; col < cols; col += 1) {
-          ctx.fillStyle = (row + col) % 2 === 0 ? '#e8e8e8' : '#cccccc';
-          ctx.fillRect(stage.x + col * tile, stage.y + row * tile, tile, tile);
+          ctx.fillStyle = (row + col) % 2 === 0 ? '#e6e6e6' : '#cccccc';
+          ctx.fillRect(col * tile, row * tile, tile, tile);
         }
       }
     } else {
@@ -407,19 +582,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         backdropMode === 'light-paper'
           ? '#F6F5F1'
           : backdropMode === 'dark-matte'
-            ? '#1E1E1E'
+            ? '#1C1D20'
             : project.settings.backgroundColor;
-      ctx.fillRect(stage.x, stage.y, stage.width, stage.height);
+      ctx.fillRect(0, 0, stage.width, stage.height);
     }
 
     ctx.imageSmoothingEnabled = viewport.zoom < 4;
 
-    // Phase 10: Onion Skinning tinted neighbouring frames (hidden during active playback)
+    // Onion Skinning tinted neighbouring frames (hidden during active playback, supports cycle wrap & solo layer)
     if (onionSkin.enabled && !isPlaying) {
       const entries = computeOnionSkinEntries(
         project.timeline.currentFrame,
         project.settings.totalFrames,
         onionSkin,
+        onionLoopBounds,
       );
       if (entries.length > 0) {
         if (!onionScratchRef.current) {
@@ -429,30 +605,79 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
 
         for (const entry of entries) {
           for (const layer of activeScene.layers) {
+            if (soloLayerId && layer.id !== soloLayerId) continue;
             if (!layer.visible || layer.opacity <= 0) continue;
             if (onionSkin.onlyActiveLayer && layer.id !== activeLayer?.id) continue;
 
             const currentCel = getCelAtFrame(layer, project.timeline.currentFrame);
             const ghostCel = getCelAtFrame(layer, entry.frame);
-            // Skip if it is the exact same held cel as the current frame
-            if (!ghostCel?.imageDataUrl || (currentCel && ghostCel.id === currentCel.id)) {
+            if (!ghostCel || (currentCel && ghostCel.id === currentCel.id)) {
               continue;
             }
-            const cachedImg = imageCacheRef.current.get(ghostCel.imageDataUrl);
-            if (!cachedImg || !cachedImg.complete || cachedImg.naturalWidth <= 0) {
+
+            let ghostSource: CanvasImageSource | null = null;
+            if (layer.kind === 'vector') {
+              if (!ghostCel.vectorShapes || ghostCel.vectorShapes.length === 0) {
+                continue;
+              }
+              if (!vectorOnionScratchRef.current) {
+                vectorOnionScratchRef.current = document.createElement('canvas');
+              }
+              const vecCanvas = vectorOnionScratchRef.current;
+              if (vecCanvas.width !== docW || vecCanvas.height !== docH) {
+                vecCanvas.width = docW;
+                vecCanvas.height = docH;
+              }
+              const vecCtx = vecCanvas.getContext('2d');
+              if (!vecCtx) {
+                continue;
+              }
+              vecCtx.clearRect(0, 0, docW, docH);
+              renderVectorShapesOnContext(vecCtx, ghostCel.vectorShapes, 1);
+              ghostSource = vecCanvas;
+            } else {
+              if (!ghostCel.imageDataUrl) {
+                continue;
+              }
+              const syncSource = celCanvasCacheRef.current.get(ghostCel.imageDataUrl);
+              const cachedImg = imageCacheRef.current.get(ghostCel.imageDataUrl);
+              ghostSource =
+                syncSource ??
+                (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0 ? cachedImg : null);
+            }
+
+            if (!ghostSource) {
               continue;
             }
             const tinted = renderTintedCelToOffscreen(
-              cachedImg,
+              ghostSource,
               docW,
               docH,
               entry.tintColor,
               scratch,
             );
             if (tinted) {
+              const ghostTransform = evaluateLayerTransformAtFrame(layer, entry.frame);
+              const ghostAlpha = entry.opacity * layer.opacity * (ghostTransform.opacity / 100);
+              if (ghostAlpha <= 0) {
+                continue;
+              }
               ctx.save();
-              ctx.globalAlpha = entry.opacity * layer.opacity;
-              ctx.drawImage(tinted, stage.x, stage.y, stage.width, stage.height);
+              ctx.globalAlpha = ghostAlpha;
+              if (!isIdentityTransform(ghostTransform)) {
+                ctx.translate(
+                  stage.width / 2 + ghostTransform.positionX * viewport.zoom,
+                  stage.height / 2 + ghostTransform.positionY * viewport.zoom,
+                );
+                if (ghostTransform.rotation !== 0) {
+                  ctx.rotate((ghostTransform.rotation * Math.PI) / 180);
+                }
+                if (ghostTransform.scaleX !== 100 || ghostTransform.scaleY !== 100) {
+                  ctx.scale(ghostTransform.scaleX / 100, ghostTransform.scaleY / 100);
+                }
+                ctx.translate(-stage.width / 2, -stage.height / 2);
+              }
+              ctx.drawImage(tinted, 0, 0, stage.width, stage.height);
               ctx.restore();
             }
           }
@@ -460,28 +685,105 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       }
     }
 
-    // Multi-layer Canvas 2D compositing in exact Z-order (bottom -> top)
+    // Multi-layer Canvas 2D compositing in exact Z-order (bottom -> top) with Keyframe Transforms
     const liveStroke = activeStrokeRef.current;
+    const activeFillDrag = activeFillDragRef.current;
+    const draftShape = draftShapeRef.current;
+    const liveVectorPen = liveVectorPenRef.current;
+    const liveVectorEdit = liveVectorEditRef.current;
     const transformSession = transformSessionRef.current;
 
     for (const layer of activeScene.layers) {
+      if (soloLayerId && layer.id !== soloLayerId) {
+        continue;
+      }
       if (!layer.visible || layer.opacity <= 0) {
         continue;
       }
 
+      const kfTransform = evaluateLayerTransformAtFrame(layer, project.timeline.currentFrame);
+      const effectiveAlpha = layer.opacity * (kfTransform.opacity / 100);
+      if (effectiveAlpha <= 0) {
+        continue;
+      }
+
       ctx.save();
-      ctx.globalAlpha = layer.opacity;
+      ctx.globalAlpha = effectiveAlpha;
       ctx.globalCompositeOperation = blendModeToCanvasComposite(layer.blendMode);
 
-      if (
+      if (!isIdentityTransform(kfTransform)) {
+        ctx.translate(
+          stage.width / 2 + kfTransform.positionX * viewport.zoom,
+          stage.height / 2 + kfTransform.positionY * viewport.zoom,
+        );
+        if (kfTransform.rotation !== 0) {
+          ctx.rotate((kfTransform.rotation * Math.PI) / 180);
+        }
+        if (kfTransform.scaleX !== 100 || kfTransform.scaleY !== 100) {
+          ctx.scale(kfTransform.scaleX / 100, kfTransform.scaleY / 100);
+        }
+        ctx.translate(-stage.width / 2, -stage.height / 2);
+      }
+
+      if (layer.kind === 'vector') {
+        const cel = getCelAtFrame(layer, project.timeline.currentFrame);
+        const shapes =
+          liveVectorEdit &&
+          liveVectorEdit.layerId === layer.id &&
+          liveVectorEdit.frame === project.timeline.currentFrame
+            ? liveVectorEdit.shapes
+            : cel?.vectorShapes ?? [];
+        renderVectorShapesOnContext(ctx, shapes, viewport.zoom);
+
+        if (
+          liveVectorPen &&
+          liveVectorPen.layerId === layer.id &&
+          liveVectorPen.frame === project.timeline.currentFrame &&
+          liveVectorPen.points.length >= 2
+        ) {
+          ctx.save();
+          ctx.strokeStyle = toolSettings.color;
+          ctx.lineWidth = Math.max(0.5, vectorSettings.strokeWidth * viewport.zoom);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.globalAlpha *= toolSettings.opacity;
+          ctx.beginPath();
+          ctx.moveTo(liveVectorPen.points[0]!.x * viewport.zoom, liveVectorPen.points[0]!.y * viewport.zoom);
+          for (let i = 1; i < liveVectorPen.points.length; i += 1) {
+            ctx.lineTo(
+              liveVectorPen.points[i]!.x * viewport.zoom,
+              liveVectorPen.points[i]!.y * viewport.zoom,
+            );
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (
+          draftShape &&
+          draftShape.layerId === layer.id &&
+          draftShape.frame === project.timeline.currentFrame
+        ) {
+          ctx.save();
+          ctx.scale(viewport.zoom, viewport.zoom);
+          drawGeometricShapeOnContext(
+            ctx,
+            draftShape.start,
+            draftShape.current,
+            shapeSettings,
+            toolSettings.color,
+            toolSettings.opacity,
+            draftShape.shiftKey,
+          );
+          ctx.restore();
+        }
+      } else if (
         transformSession &&
         transformSession.layerId === layer.id &&
         transformSession.frame === project.timeline.currentFrame
       ) {
-        // Draw base cel pixels outside selection, then floating transformed buffer in doc space
-        ctx.drawImage(transformSession.baseCanvas, stage.x, stage.y, stage.width, stage.height);
+        ctx.drawImage(transformSession.baseCanvas, 0, 0, stage.width, stage.height);
         ctx.save();
-        ctx.translate(stage.x, stage.y);
         ctx.scale(viewport.zoom, viewport.zoom);
         drawTransformedBufferOnContext(
           ctx,
@@ -490,23 +792,77 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         );
         ctx.restore();
       } else if (
+        activeFillDrag &&
+        activeFillDrag.layerId === layer.id &&
+        activeFillDrag.frame === project.timeline.currentFrame
+      ) {
+        ctx.drawImage(activeFillDrag.workingCanvas, 0, 0, stage.width, stage.height);
+      } else if (
         liveStroke &&
         !liveStroke.cancelled &&
         liveStroke.layerId === layer.id &&
         liveStroke.frame === project.timeline.currentFrame
       ) {
-        ctx.drawImage(liveStroke.workingCanvas, stage.x, stage.y, stage.width, stage.height);
-        if (liveStroke.tool.tool !== 'eraser') {
-          ctx.globalAlpha = layer.opacity * liveStroke.tool.opacity;
-          ctx.drawImage(liveStroke.strokeCanvas, stage.x, stage.y, stage.width, stage.height);
+        if (liveStroke.alphaLock && liveStroke.tool.tool !== 'eraser') {
+          // Live Alpha-Lock preview: composite stroke strictly onto existing opaque pixels
+          if (!alphaLockScratchRef.current) {
+            alphaLockScratchRef.current = document.createElement('canvas');
+          }
+          const comp = alphaLockScratchRef.current;
+          if (comp.width !== docW || comp.height !== docH) {
+            comp.width = docW;
+            comp.height = docH;
+          }
+          const compCtx = comp.getContext('2d');
+          if (compCtx) {
+            compCtx.clearRect(0, 0, docW, docH);
+            compCtx.globalCompositeOperation = 'source-over';
+            compCtx.globalAlpha = 1;
+            compCtx.drawImage(liveStroke.workingCanvas, 0, 0);
+            compCtx.globalCompositeOperation = 'source-atop';
+            compCtx.globalAlpha = liveStroke.tool.opacity;
+            compCtx.drawImage(liveStroke.strokeCanvas, 0, 0);
+            compCtx.globalCompositeOperation = 'source-over';
+            compCtx.globalAlpha = 1;
+            ctx.drawImage(comp, 0, 0, stage.width, stage.height);
+          }
+        } else {
+          ctx.drawImage(liveStroke.workingCanvas, 0, 0, stage.width, stage.height);
+          if (liveStroke.tool.tool !== 'eraser') {
+            ctx.globalAlpha = effectiveAlpha * liveStroke.tool.opacity;
+            ctx.drawImage(liveStroke.strokeCanvas, 0, 0, stage.width, stage.height);
+          }
         }
       } else {
         const cel = getCelAtFrame(layer, project.timeline.currentFrame);
         if (cel?.imageDataUrl) {
-          const cachedImg = imageCacheRef.current.get(cel.imageDataUrl);
-          if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
-            ctx.drawImage(cachedImg, stage.x, stage.y, stage.width, stage.height);
+          const syncSource = celCanvasCacheRef.current.get(cel.imageDataUrl);
+          if (syncSource) {
+            ctx.drawImage(syncSource, 0, 0, stage.width, stage.height);
+          } else {
+            const cachedImg = imageCacheRef.current.get(cel.imageDataUrl);
+            if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+              ctx.drawImage(cachedImg, 0, 0, stage.width, stage.height);
+            }
           }
+        }
+        if (
+          draftShape &&
+          draftShape.layerId === layer.id &&
+          draftShape.frame === project.timeline.currentFrame
+        ) {
+          ctx.save();
+          ctx.scale(viewport.zoom, viewport.zoom);
+          drawGeometricShapeOnContext(
+            ctx,
+            draftShape.start,
+            draftShape.current,
+            shapeSettings,
+            toolSettings.color,
+            toolSettings.opacity,
+            draftShape.shiftKey,
+          );
+          ctx.restore();
         }
       }
       ctx.restore();
@@ -515,52 +871,48 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     // Pixel grid overlay when zoomed >= 600%
     if (viewport.zoom >= 6) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(128, 128, 128, 0.24)';
+      ctx.strokeStyle = 'rgba(128, 128, 128, 0.22)';
       ctx.lineWidth = 1;
-      const startCol = Math.max(0, Math.floor((rulerSize - stage.x) / viewport.zoom));
-      const endCol = Math.min(docW, Math.ceil((cssWidth - stage.x) / viewport.zoom));
-      const startRow = Math.max(0, Math.floor((rulerSize - stage.y) / viewport.zoom));
-      const endRow = Math.min(docH, Math.ceil((cssHeight - stage.y) / viewport.zoom));
-      for (let x = startCol; x <= endCol; x += 1) {
-        const sx = Math.round(stage.x + x * viewport.zoom) + 0.5;
+      for (let x = 1; x < docW; x += 1) {
+        const sx = Math.round(x * viewport.zoom) + 0.5;
         ctx.beginPath();
-        ctx.moveTo(sx, stage.y);
-        ctx.lineTo(sx, stage.y + stage.height);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, stage.height);
         ctx.stroke();
       }
-      for (let y = startRow; y <= endRow; y += 1) {
-        const sy = Math.round(stage.y + y * viewport.zoom) + 0.5;
+      for (let y = 1; y < docH; y += 1) {
+        const sy = Math.round(y * viewport.zoom) + 0.5;
         ctx.beginPath();
-        ctx.moveTo(stage.x, sy);
-        ctx.lineTo(stage.x + stage.width, sy);
+        ctx.moveTo(0, sy);
+        ctx.lineTo(stage.width, sy);
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    // Optional proportional composition guide grid
+    // Optional proportional rule-of-thirds composition guide grid
     if (showGrid) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(128, 128, 128, 0.22)';
+      ctx.strokeStyle = 'rgba(128, 128, 128, 0.24)';
       ctx.lineWidth = 1;
 
       for (let i = 1; i <= 2; i += 1) {
-        const gx = Math.round(stage.x + (stage.width * i) / 3) + 0.5;
+        const gx = Math.round((stage.width * i) / 3) + 0.5;
         ctx.beginPath();
-        ctx.moveTo(gx, stage.y);
-        ctx.lineTo(gx, stage.y + stage.height);
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, stage.height);
         ctx.stroke();
 
-        const gy = Math.round(stage.y + (stage.height * i) / 3) + 0.5;
+        const gy = Math.round((stage.height * i) / 3) + 0.5;
         ctx.beginPath();
-        ctx.moveTo(stage.x, gy);
-        ctx.lineTo(stage.x + stage.width, gy);
+        ctx.moveTo(0, gy);
+        ctx.lineTo(stage.width, gy);
         ctx.stroke();
       }
 
-      const cx = Math.round(stage.x + stage.width / 2) + 0.5;
-      const cy = Math.round(stage.y + stage.height / 2) + 0.5;
-      ctx.strokeStyle = 'rgba(59, 120, 255, 0.38)';
+      const cx = Math.round(stage.width / 2) + 0.5;
+      const cy = Math.round(stage.height / 2) + 0.5;
+      ctx.strokeStyle = 'rgba(74, 130, 245, 0.42)';
       ctx.beginPath();
       ctx.moveTo(cx - 10, cy);
       ctx.lineTo(cx + 10, cy);
@@ -570,24 +922,88 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       ctx.restore();
     }
 
+    // Animation Broadcast Action-Safe (90%) & Title-Safe (80%) Guides
+    if (showSafeZones) {
+      ctx.save();
+      const actionInsetX = stage.width * 0.05;
+      const actionInsetY = stage.height * 0.05;
+      const titleInsetX = stage.width * 0.1;
+      const titleInsetY = stage.height * 0.1;
+
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(74, 130, 245, 0.55)';
+      ctx.strokeRect(
+        actionInsetX,
+        actionInsetY,
+        stage.width - actionInsetX * 2,
+        stage.height - actionInsetY * 2,
+      );
+
+      ctx.strokeStyle = 'rgba(214, 158, 46, 0.62)';
+      ctx.strokeRect(
+        titleInsetX,
+        titleInsetY,
+        stage.width - titleInsetX * 2,
+        stage.height - titleInsetY * 2,
+      );
+
+      // Center camera registration cross
+      ctx.setLineDash([]);
+      const cx = stage.width / 2;
+      const cy = stage.height / 2;
+      ctx.strokeStyle = 'rgba(74, 130, 245, 0.48)';
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, cy);
+      ctx.lineTo(cx + 14, cy);
+      ctx.moveTo(cx, cy - 14);
+      ctx.lineTo(cx, cy + 14);
+      ctx.stroke();
+
+      if (stage.width >= 260) {
+        ctx.font = '600 9px "Cascadia Mono", Consolas, monospace';
+        const drawReadableLabel = (text: string, x: number, y: number, color: string) => {
+          ctx.save();
+          ctx.fillStyle = color;
+          if (isFlippedX) {
+            ctx.translate(stage.width - x, y);
+            ctx.scale(-1, 1);
+            ctx.fillText(text, 0, 0);
+          } else {
+            ctx.fillText(text, x, y);
+          }
+          ctx.restore();
+        };
+        drawReadableLabel(
+          'ACTION SAFE 90%',
+          actionInsetX + 6,
+          actionInsetY + 12,
+          'rgba(74, 130, 245, 0.72)',
+        );
+        drawReadableLabel(
+          'TITLE SAFE 80%',
+          titleInsetX + 6,
+          titleInsetY + 12,
+          'rgba(214, 158, 46, 0.8)',
+        );
+      }
+      ctx.restore();
+    }
+
     ctx.restore(); // End artboard clip
 
     // Crisp 1px artboard boundary
     ctx.strokeStyle = borderColor;
     ctx.lineWidth = 1;
-    ctx.strokeRect(
-      Math.round(stage.x) - 0.5,
-      Math.round(stage.y) - 0.5,
-      Math.round(stage.width) + 1,
-      Math.round(stage.height) + 1,
-    );
+    ctx.strokeRect(-0.5, -0.5, stage.width + 1, stage.height + 1);
 
-    // Phase 11: Draft selection preview OR active marching-ants selection overlay
-    const toScreen = (pt: Point2D) => ({
-      x: stage.x + pt.x * viewport.zoom,
-      y: stage.y + pt.y * viewport.zoom,
-    });
+    ctx.restore(); // End rigid 2D artboard transform
 
+    // Screen-space projection helper (exact under zoom, pan, rotation, and horizontal flip)
+    const toScreen = (pt: Point2D) =>
+      canvasToScreen(pt.x, pt.y, viewport, cssWidth, cssHeight, docW, docH, rulerSize);
+
+    // Draft selection preview OR active marching-ants selection overlay
     const draftSel = draftSelectionRef.current;
     if (draftSel) {
       ctx.save();
@@ -595,14 +1011,17 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       ctx.strokeStyle = accentColor;
       ctx.setLineDash([5, 4]);
       if (draftSel.kind === 'rect') {
-        const a = toScreen(draftSel.start);
-        const b = toScreen(draftSel.current);
-        ctx.strokeRect(
-          Math.min(a.x, b.x),
-          Math.min(a.y, b.y),
-          Math.abs(b.x - a.x),
-          Math.abs(b.y - a.y),
-        );
+        const c1 = toScreen(draftSel.start);
+        const c2 = toScreen({ x: draftSel.current.x, y: draftSel.start.y });
+        const c3 = toScreen(draftSel.current);
+        const c4 = toScreen({ x: draftSel.start.x, y: draftSel.current.y });
+        ctx.beginPath();
+        ctx.moveTo(c1.x, c1.y);
+        ctx.lineTo(c2.x, c2.y);
+        ctx.lineTo(c3.x, c3.y);
+        ctx.lineTo(c4.x, c4.y);
+        ctx.closePath();
+        ctx.stroke();
       } else if (draftSel.points.length >= 2) {
         ctx.beginPath();
         const first = toScreen(draftSel.points[0]!);
@@ -618,13 +1037,16 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       ctx.save();
       ctx.beginPath();
       if (selection.kind === 'rect') {
-        const tl = toScreen({ x: selection.bounds.x, y: selection.bounds.y });
-        ctx.rect(
-          tl.x,
-          tl.y,
-          selection.bounds.width * viewport.zoom,
-          selection.bounds.height * viewport.zoom,
-        );
+        const { x, y, width, height } = selection.bounds;
+        const c1 = toScreen({ x, y });
+        const c2 = toScreen({ x: x + width, y });
+        const c3 = toScreen({ x: x + width, y: y + height });
+        const c4 = toScreen({ x, y: y + height });
+        ctx.moveTo(c1.x, c1.y);
+        ctx.lineTo(c2.x, c2.y);
+        ctx.lineTo(c3.x, c3.y);
+        ctx.lineTo(c4.x, c4.y);
+        ctx.closePath();
       } else if (selection.polygon.length >= 3) {
         const first = toScreen(selection.polygon[0]!);
         ctx.moveTo(first.x, first.y);
@@ -645,7 +1067,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       ctx.restore();
     }
 
-    // Phase 11: Interactive Transform bounding box & handles
+    // Interactive Transform bounding box & handles
     if (transformSessionRef.current) {
       const tState = transformSessionRef.current.state;
       const handles = getTransformHandlePositions(tState, viewport.zoom);
@@ -667,13 +1089,11 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       ctx.closePath();
       ctx.stroke();
 
-      // Rotation stem
       ctx.beginPath();
       ctx.moveTo(n.x, n.y);
       ctx.lineTo(rot.x, rot.y);
       ctx.stroke();
 
-      // 8 square resize handles
       const boxHandles: Point2D[] = [
         nw,
         n,
@@ -692,7 +1112,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         ctx.strokeRect(hPt.x - 4, hPt.y - 4, 8, 8);
       }
 
-      // Circular rotation handle
       ctx.beginPath();
       ctx.arc(rot.x, rot.y, 5, 0, Math.PI * 2);
       ctx.fillStyle = '#FFFFFF';
@@ -700,6 +1119,156 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       ctx.strokeStyle = accentColor;
       ctx.lineWidth = 1.5;
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // Phase 18: Vector Node & Bezier Handle Overlay when Vector Node Edit tool is active
+    if (toolSettings.tool === 'vector-node' && activeLayer?.kind === 'vector') {
+      const cel = getCelAtFrame(activeLayer, project.timeline.currentFrame);
+      const activeShapes =
+        liveVectorEdit &&
+        liveVectorEdit.layerId === activeLayer.id &&
+        liveVectorEdit.frame === project.timeline.currentFrame
+          ? liveVectorEdit.shapes
+          : cel?.vectorShapes ?? [];
+      const activeKf = evaluateLayerTransformAtFrame(activeLayer, project.timeline.currentFrame);
+      const toNodeScreen = (pt: Point2D) =>
+        toScreen(mapDocPointByLayerTransform(pt, activeKf, docW, docH, false));
+
+      ctx.save();
+      for (const shape of activeShapes) {
+        const isSelected = shape.id === selectedVectorShapeId;
+        if (isSelected) {
+          for (const node of shape.nodes) {
+            const aScr = toNodeScreen(node);
+            if (node.inHandle) {
+              const hScr = toNodeScreen(node.inHandle);
+              ctx.strokeStyle = accentColor;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(aScr.x, aScr.y);
+              ctx.lineTo(hScr.x, hScr.y);
+              ctx.stroke();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(hScr.x, hScr.y, 3.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+            if (node.outHandle) {
+              const hScr = toNodeScreen(node.outHandle);
+              ctx.strokeStyle = accentColor;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(aScr.x, aScr.y);
+              ctx.lineTo(hScr.x, hScr.y);
+              ctx.stroke();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(hScr.x, hScr.y, 3.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+            ctx.fillStyle = '#FFFFFF';
+            ctx.strokeStyle = accentColor;
+            ctx.lineWidth = 1.5;
+            ctx.fillRect(aScr.x - 3.5, aScr.y - 3.5, 7, 7);
+            ctx.strokeRect(aScr.x - 3.5, aScr.y - 3.5, 7, 7);
+          }
+        } else {
+          for (const node of shape.nodes) {
+            const aScr = toNodeScreen(node);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+            ctx.strokeStyle = 'rgba(74, 130, 245, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.fillRect(aScr.x - 2, aScr.y - 2, 4, 4);
+            ctx.strokeRect(aScr.x - 2, aScr.y - 2, 4, 4);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Live Pulled-String Stabilizer Tether (when actively dragging with pulled-string stabilizer)
+    if (
+      liveStroke &&
+      !liveStroke.cancelled &&
+      liveStroke.tool.stabilizerMode === 'pulled-string' &&
+      liveStringTargetRef.current
+    ) {
+      const anchorScreen = toScreen(liveStroke.lastPoint);
+      const pointerScreen = toScreen(liveStringTargetRef.current);
+      const dist = Math.hypot(pointerScreen.x - anchorScreen.x, pointerScreen.y - anchorScreen.y);
+      if (dist > 1.5) {
+        ctx.save();
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(anchorScreen.x, anchorScreen.y);
+        ctx.lineTo(pointerScreen.x, pointerScreen.y);
+        ctx.stroke();
+
+        // Anchor tip dot
+        ctx.fillStyle = accentColor;
+        ctx.beginPath();
+        ctx.arc(anchorScreen.x, anchorScreen.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pointer ring dot
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(pointerScreen.x, pointerScreen.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Live Scaled Dual-Contrast Brush Cursor Ring (shows exact brush diameter & hardness)
+    const cursorScreen = cursorScreenRef.current;
+    const isDrawingTool =
+      toolSettings.tool === 'brush' ||
+      toolSettings.tool === 'pencil' ||
+      toolSettings.tool === 'eraser';
+    if (cursorScreen && isDrawingTool && !panStateRef.current && !transformSessionRef.current) {
+      const radius = Math.max(2, (toolSettings.size * viewport.zoom) / 2);
+      ctx.save();
+      // Outer dark halo for contrast on light paper
+      ctx.beginPath();
+      ctx.arc(cursorScreen.x, cursorScreen.y, radius + 0.5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Inner bright ring for contrast on dark matte
+      ctx.beginPath();
+      ctx.arc(cursorScreen.x, cursorScreen.y, Math.max(1, radius - 0.5), 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Softness indicator ring for airbrush / soft brushes
+      if (toolSettings.hardness < 0.82 && radius >= 8) {
+        ctx.beginPath();
+        ctx.setLineDash([2, 3]);
+        ctx.arc(
+          cursorScreen.x,
+          cursorScreen.y,
+          Math.max(1.5, radius * toolSettings.hardness),
+          0,
+          Math.PI * 2,
+        );
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Precision center dot
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(cursorScreen.x - 1, cursorScreen.y - 1, 2, 2);
       ctx.restore();
     }
 
@@ -764,6 +1333,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     activeLayer,
     showGrid,
     showRulers,
+    showSafeZones,
+    soloLayerId,
+    onionLoopBounds,
     rulerSize,
     viewport,
     backdropMode,
@@ -771,6 +1343,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     isPlaying,
     selection,
     transform,
+    toolSettings.tool,
+    toolSettings.size,
+    toolSettings.hardness,
+    toolSettings.color,
+    toolSettings.opacity,
+    shapeSettings,
+    vectorSettings,
+    selectedVectorShapeId,
     imageCacheVersion,
   ]);
 
@@ -796,7 +1376,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     return () => window.clearInterval(timer);
   }, [selection, transform, scheduleDraw]);
 
-  // Expose Phase 11 transform & selection pixel operations cleanly to parent App
+  // Expose transform & selection pixel operations cleanly to parent App
   const startTransformImpl = useCallback((): boolean => {
     if (!selection || !activeLayer) return false;
     const editCheck = canEditLayer(activeLayer);
@@ -881,7 +1461,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return false;
     }
     if (transformSessionRef.current) {
-      // Deleting while transforming drops the floating pixels and commits the cleared base
       const session = transformSessionRef.current;
       transformSessionRef.current = null;
       transformDragRef.current = null;
@@ -932,6 +1511,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         if (activeStrokeRef.current) {
           activeStrokeRef.current.cancelled = true;
           activeStrokeRef.current = null;
+          liveStringTargetRef.current = null;
+          scheduleDraw();
+        } else if (draftShapeRef.current) {
+          draftShapeRef.current = null;
+          scheduleDraw();
+        } else if (liveVectorPenRef.current) {
+          liveVectorPenRef.current = null;
           scheduleDraw();
         } else if (transformSessionRef.current) {
           event.preventDefault();
@@ -1046,7 +1632,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    // Middle mouse button, Hand tool, or Alt+drag initiates smooth viewport pan
     const wantsPan =
       event.button === 1 ||
       (event.button === 0 && (toolSettings.tool === 'hand' || event.altKey));
@@ -1079,7 +1664,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       rulerSize,
     );
 
-    // Phase 12: Pixel-accurate canvas Eyedropper
+    // Pixel-accurate canvas Eyedropper
     if (toolSettings.tool === 'eyedropper') {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
@@ -1094,7 +1679,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    // Phase 11: Interactive Transform Handle Dragging
+    // Interactive Transform Handle Dragging
     const tSession = transformSessionRef.current;
     if (tSession) {
       const hit = hitTestTransformHandle(docPoint, tSession.state, viewport.zoom);
@@ -1109,13 +1694,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
           startAngleRad: Math.atan2(docPoint.y - center.y, docPoint.x - center.x),
         };
       } else {
-        // Clicking outside transform box commits cleanly
         commitTransformImpl();
       }
       return;
     }
 
-    // Phase 11: Rectangular & Lasso Selection tools
+    // Rectangular & Lasso Selection tools
     if (toolSettings.tool === 'select-rect' || toolSettings.tool === 'select-lasso') {
       event.currentTarget.setPointerCapture(event.pointerId);
       draftSelectionRef.current = {
@@ -1129,8 +1713,22 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    // Check layer lock / visibility before starting a raster stroke
-    const editCheck = canEditLayer(activeLayer);
+    // Map canvas doc coordinates into active layer's local space if layer has transform keyframes
+    const activeKf = activeLayer
+      ? evaluateLayerTransformAtFrame(activeLayer, project.timeline.currentFrame)
+      : null;
+    const localDocPoint = activeKf
+      ? mapDocPointByLayerTransform(
+          docPoint,
+          activeKf,
+          project.settings.width,
+          project.settings.height,
+          true,
+        )
+      : docPoint;
+
+    // Check layer lock / visibility / raster vs vector compatibility before editing
+    const editCheck = canEditLayer(activeLayer, toolSettings.tool);
     if (!editCheck.editable || !activeLayer) {
       onBlockedDraw(editCheck.reason ?? 'Active layer cannot be edited.');
       return;
@@ -1138,6 +1736,192 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
 
     const docW = project.settings.width;
     const docH = project.settings.height;
+
+    // Phase 14: Smart Gap-Closing Flood Fill (with Reference Layer & Drag-to-Fill support)
+    if (toolSettings.tool === 'fill') {
+      const workingCanvas = buildActiveCelCanvas();
+      if (!workingCanvas) return;
+      const wCtx = workingCanvas.getContext('2d');
+      if (!wCtx) return;
+
+      let refRgba: Uint8ClampedArray | null = null;
+      if (fillSettings.source !== 'active') {
+        const refCanvas = document.createElement('canvas');
+        refCanvas.width = docW;
+        refCanvas.height = docH;
+        const rCtx = refCanvas.getContext('2d');
+        if (rCtx) {
+          const explicitRefs = activeScene.layers.filter(
+            (l) => l.visible && l.isReference && l.id !== activeLayer.id,
+          );
+          const sourceLayers =
+            fillSettings.source === 'reference' && explicitRefs.length > 0
+              ? explicitRefs
+              : activeScene.layers.filter((l) => l.visible && l.id !== activeLayer.id);
+
+          for (const srcLayer of sourceLayers) {
+            const cel = getCelAtFrame(srcLayer, project.timeline.currentFrame);
+            const srcKf = evaluateLayerTransformAtFrame(srcLayer, project.timeline.currentFrame);
+            rCtx.save();
+            if (!isIdentityTransform(srcKf)) {
+              rCtx.translate(docW / 2 + srcKf.positionX, docH / 2 + srcKf.positionY);
+              if (srcKf.rotation !== 0) rCtx.rotate((srcKf.rotation * Math.PI) / 180);
+              if (srcKf.scaleX !== 100 || srcKf.scaleY !== 100) {
+                rCtx.scale(srcKf.scaleX / 100, srcKf.scaleY / 100);
+              }
+              rCtx.translate(-docW / 2, -docH / 2);
+            }
+            if (srcLayer.kind === 'vector' && cel?.vectorShapes) {
+              renderVectorShapesOnContext(rCtx, cel.vectorShapes, 1);
+            } else if (cel?.imageDataUrl) {
+              const syncSrc = celCanvasCacheRef.current.get(cel.imageDataUrl);
+              const imgSrc = imageCacheRef.current.get(cel.imageDataUrl);
+              if (syncSrc) {
+                rCtx.drawImage(syncSrc, 0, 0, docW, docH);
+              } else if (imgSrc && imgSrc.complete && imgSrc.naturalWidth > 0) {
+                rCtx.drawImage(imgSrc, 0, 0, docW, docH);
+              }
+            }
+            rCtx.restore();
+          }
+          // Also include active layer lines so fill respects existing paint on current cel
+          rCtx.drawImage(workingCanvas, 0, 0);
+          refRgba = rCtx.getImageData(0, 0, docW, docH).data;
+        }
+      }
+
+      const imgData = wCtx.getImageData(0, 0, docW, docH);
+      const fillResult = floodFillRgbaBuffer(imgData.data, {
+        width: docW,
+        height: docH,
+        seedX: localDocPoint.x,
+        seedY: localDocPoint.y,
+        fillHex: toolSettings.color,
+        fillOpacity: toolSettings.opacity,
+        tolerance: fillSettings.tolerance,
+        gapClose: fillSettings.gapClose,
+        expandPx: fillSettings.expandPx,
+        alphaLock: Boolean(activeLayer.alphaLock),
+        referenceRgba: refRgba,
+      });
+      if (fillResult.changed) {
+        wCtx.putImageData(imgData, 0, 0);
+      }
+
+      if (fillSettings.dragFill) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        activeFillDragRef.current = {
+          pointerId: event.pointerId,
+          layerId: activeLayer.id,
+          frame: project.timeline.currentFrame,
+          workingCanvas,
+          refRgba,
+          dirty: fillResult.changed,
+        };
+        scheduleDraw();
+      } else if (fillResult.changed) {
+        prewarmAndCommit(activeLayer.id, project.timeline.currentFrame, workingCanvas);
+      }
+      return;
+    }
+
+    // Phase 14: Geometric Shape Drag (supports both Raster and Vector layers!)
+    if (toolSettings.tool === 'shape') {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      draftShapeRef.current = {
+        pointerId: event.pointerId,
+        layerId: activeLayer.id,
+        frame: project.timeline.currentFrame,
+        start: localDocPoint,
+        current: localDocPoint,
+        shiftKey: event.shiftKey,
+      };
+      scheduleDraw();
+      return;
+    }
+
+    // Phases 17–18: Vector Pen, Direct Node Edit, and Intersect Eraser
+    if (toolSettings.tool === 'vector-pen') {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      liveVectorPenRef.current = {
+        pointerId: event.pointerId,
+        layerId: activeLayer.id,
+        frame: project.timeline.currentFrame,
+        points: [localDocPoint],
+      };
+      scheduleDraw();
+      return;
+    }
+
+    if (toolSettings.tool === 'vector-node') {
+      const cel = getCelAtFrame(activeLayer, project.timeline.currentFrame);
+      const shapes = cel?.vectorShapes ? [...cel.vectorShapes] : [];
+      const tol = 10 / Math.max(0.25, viewport.zoom);
+      const nodeHit = hitTestVectorNode(shapes, selectedVectorShapeId, localDocPoint, tol);
+      if (nodeHit) {
+        onSelectVectorShape(nodeHit.shapeId);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        liveVectorEditRef.current = {
+          pointerId: event.pointerId,
+          layerId: activeLayer.id,
+          frame: project.timeline.currentFrame,
+          mode: 'node',
+          shapeId: nodeHit.shapeId,
+          nodeIndex: nodeHit.nodeIndex,
+          part: nodeHit.part,
+          lastDoc: localDocPoint,
+          shapes,
+          dirty: false,
+        };
+        scheduleDraw();
+        return;
+      }
+
+      const shapeHit = hitTestVectorShape(shapes, localDocPoint, tol);
+      if (shapeHit) {
+        onSelectVectorShape(shapeHit.id);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        liveVectorEditRef.current = {
+          pointerId: event.pointerId,
+          layerId: activeLayer.id,
+          frame: project.timeline.currentFrame,
+          mode: 'shape',
+          shapeId: shapeHit.id,
+          nodeIndex: -1,
+          part: 'anchor',
+          lastDoc: localDocPoint,
+          shapes,
+          dirty: false,
+        };
+        scheduleDraw();
+      } else {
+        onSelectVectorShape(null);
+      }
+      return;
+    }
+
+    if (toolSettings.tool === 'vector-intersect-eraser') {
+      const cel = getCelAtFrame(activeLayer, project.timeline.currentFrame);
+      const shapes = cel?.vectorShapes ? [...cel.vectorShapes] : [];
+      const tol = Math.max(6, 10 / Math.max(0.25, viewport.zoom));
+      const trimmed = eraseVectorSegmentToIntersection(shapes, localDocPoint, tol);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      liveVectorEditRef.current = {
+        pointerId: event.pointerId,
+        layerId: activeLayer.id,
+        frame: project.timeline.currentFrame,
+        mode: 'erase',
+        shapeId: null,
+        nodeIndex: -1,
+        part: 'anchor',
+        lastDoc: localDocPoint,
+        shapes: trimmed.shapes,
+        dirty: trimmed.changed,
+      };
+      scheduleDraw();
+      return;
+    }
+
     const workingCanvas = buildActiveCelCanvas();
     if (!workingCanvas) {
       return;
@@ -1155,21 +1939,37 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    const pressure = normalizePointerPressure(
+    const basePressure = normalizePointerPressure(
       event.pressure,
       event.pointerType,
       toolSettings.pressureSensitivity,
     );
-    const startPoint: StrokePoint = { x: docPoint.x, y: docPoint.y, pressure };
+    const taperedPressure = computeVelocityTaperPressure(
+      basePressure,
+      0,
+      1,
+      toolSettings.taperAmount,
+    );
+    const startPoint: StrokePoint = {
+      x: localDocPoint.x,
+      y: localDocPoint.y,
+      pressure: taperedPressure,
+    };
 
     const targetCtx = toolSettings.tool === 'eraser' ? workingCtx : strokeCtx;
     drawDabOnContext(targetCtx, startPoint, toolSettings);
 
     event.currentTarget.setPointerCapture(event.pointerId);
+    liveStringTargetRef.current =
+      toolSettings.stabilizerMode === 'pulled-string'
+        ? { x: localDocPoint.x, y: localDocPoint.y }
+        : null;
+
     activeStrokeRef.current = {
       pointerId: event.pointerId,
       layerId: activeLayer.id,
       frame: project.timeline.currentFrame,
+      alphaLock: Boolean(activeLayer.alphaLock),
       tool: { ...toolSettings },
       workingCanvas,
       strokeCanvas,
@@ -1186,6 +1986,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
     if (!coords) {
       return;
     }
+
+    cursorScreenRef.current = { x: coords.screenX, y: coords.screenY };
 
     const docPoint = screenToCanvas(
       coords.screenX,
@@ -1214,7 +2016,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    // Phase 11: Interactive Transform Handle Drag
+    // Interactive Transform Handle Drag
     const tDrag = transformDragRef.current;
     const tSession = transformSessionRef.current;
     if (tDrag && tSession && tDrag.pointerId === event.pointerId) {
@@ -1246,7 +2048,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         return;
       }
 
-      // Scale handles (nw, n, ne, e, se, s, sw, w)
       const center = getTransformCenter(origin);
       const rad = (-origin.rotationDeg * Math.PI) / 180;
       const cos = Math.cos(rad);
@@ -1280,7 +2081,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    // Phase 11: Draft Selection Marquee / Lasso
+    // Draft Selection Marquee / Lasso
     const draftSel = draftSelectionRef.current;
     if (draftSel && draftSel.pointerId === event.pointerId) {
       draftSel.current = docPoint;
@@ -1294,19 +2095,156 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
-    // Phase 13: Smooth Quadratic Bézier Spline Stroke Rendering
-    const stroke = activeStrokeRef.current;
-    if (!stroke || stroke.pointerId !== event.pointerId || stroke.cancelled) {
+    // Transform layer coordinates for drawing & vector tools
+    const activeKf = activeLayer
+      ? evaluateLayerTransformAtFrame(activeLayer, project.timeline.currentFrame)
+      : null;
+    const localDocPoint = activeKf
+      ? mapDocPointByLayerTransform(
+          docPoint,
+          activeKf,
+          project.settings.width,
+          project.settings.height,
+          true,
+        )
+      : docPoint;
+
+    // Phase 14: Drag-to-fill interaction
+    const fillDrag = activeFillDragRef.current;
+    if (fillDrag && fillDrag.pointerId === event.pointerId) {
+      const wCtx = fillDrag.workingCanvas.getContext('2d');
+      if (wCtx) {
+        const imgData = wCtx.getImageData(
+          0,
+          0,
+          project.settings.width,
+          project.settings.height,
+        );
+        const res = floodFillRgbaBuffer(imgData.data, {
+          width: project.settings.width,
+          height: project.settings.height,
+          seedX: localDocPoint.x,
+          seedY: localDocPoint.y,
+          fillHex: toolSettings.color,
+          fillOpacity: toolSettings.opacity,
+          tolerance: fillSettings.tolerance,
+          gapClose: fillSettings.gapClose,
+          expandPx: fillSettings.expandPx,
+          alphaLock: Boolean(activeLayer?.alphaLock),
+          referenceRgba: fillDrag.refRgba,
+        });
+        if (res.changed) {
+          wCtx.putImageData(imgData, 0, 0);
+          fillDrag.dirty = true;
+          scheduleDraw();
+        }
+      }
       return;
     }
 
-    const pressure = normalizePointerPressure(
+    // Phase 14: Geometric shape draft
+    const draftShape = draftShapeRef.current;
+    if (draftShape && draftShape.pointerId === event.pointerId) {
+      draftShape.current = localDocPoint;
+      draftShape.shiftKey = event.shiftKey;
+      scheduleDraw();
+      return;
+    }
+
+    // Phase 17: Live Vector Pen capture
+    const vectorPen = liveVectorPenRef.current;
+    if (vectorPen && vectorPen.pointerId === event.pointerId) {
+      const last = vectorPen.points[vectorPen.points.length - 1];
+      if (!last || Math.hypot(localDocPoint.x - last.x, localDocPoint.y - last.y) >= 2.5) {
+        vectorPen.points.push(localDocPoint);
+        scheduleDraw();
+      }
+      return;
+    }
+
+    // Phase 18: Vector Node/Shape drag or Intersect Eraser sweep
+    const vectorEdit = liveVectorEditRef.current;
+    if (vectorEdit && vectorEdit.pointerId === event.pointerId) {
+      if (vectorEdit.mode === 'node' && vectorEdit.shapeId) {
+        vectorEdit.shapes = vectorEdit.shapes.map((s) =>
+          s.id === vectorEdit.shapeId
+            ? moveVectorNodePart(s, vectorEdit.nodeIndex, vectorEdit.part, localDocPoint)
+            : s,
+        );
+        vectorEdit.dirty = true;
+        scheduleDraw();
+      } else if (vectorEdit.mode === 'shape' && vectorEdit.shapeId) {
+        const dx = localDocPoint.x - vectorEdit.lastDoc.x;
+        const dy = localDocPoint.y - vectorEdit.lastDoc.y;
+        const target = vectorEdit.shapes.find((s) => s.id === vectorEdit.shapeId);
+        const groupId = target?.groupId ?? null;
+        vectorEdit.shapes = vectorEdit.shapes.map((s) =>
+          s.id === vectorEdit.shapeId || (groupId && s.groupId === groupId)
+            ? translateVectorShape(s, dx, dy)
+            : s,
+        );
+        vectorEdit.lastDoc = localDocPoint;
+        vectorEdit.dirty = true;
+        scheduleDraw();
+      } else if (vectorEdit.mode === 'erase') {
+        const tol = Math.max(6, 10 / Math.max(0.25, viewport.zoom));
+        const res = eraseVectorSegmentToIntersection(vectorEdit.shapes, localDocPoint, tol);
+        if (res.changed) {
+          vectorEdit.shapes = res.shapes;
+          vectorEdit.dirty = true;
+          scheduleDraw();
+        }
+      }
+      return;
+    }
+
+    // Smooth Quadratic Bézier Spline Stroke Rendering (with Pulled-String Stabilizer & Ink Taper)
+    const stroke = activeStrokeRef.current;
+    if (!stroke || stroke.pointerId !== event.pointerId || stroke.cancelled) {
+      // Still redraw smoothly so live scaled brush cursor ring tracks pointer at 60fps
+      if (
+        toolSettings.tool === 'brush' ||
+        toolSettings.tool === 'pencil' ||
+        toolSettings.tool === 'eraser'
+      ) {
+        scheduleDraw();
+      }
+      return;
+    }
+
+    const basePressure = normalizePointerPressure(
       event.pressure,
       event.pointerType,
       stroke.tool.pressureSensitivity,
     );
-    const rawPoint: StrokePoint = { x: docPoint.x, y: docPoint.y, pressure };
-    const smoothed = smoothStrokePoint(stroke.lastPoint, rawPoint, stroke.tool.smoothing);
+    const distFromLast = Math.hypot(
+      localDocPoint.x - stroke.lastPoint.x,
+      localDocPoint.y - stroke.lastPoint.y,
+    );
+    const nextPressure = computeVelocityTaperPressure(
+      basePressure,
+      distFromLast,
+      stroke.pointCount + 1,
+      stroke.tool.taperAmount,
+    );
+    const rawPoint: StrokePoint = {
+      x: localDocPoint.x,
+      y: localDocPoint.y,
+      pressure: nextPressure,
+    };
+
+    let nextPoint: StrokePoint;
+    if (stroke.tool.stabilizerMode === 'pulled-string') {
+      liveStringTargetRef.current = { x: localDocPoint.x, y: localDocPoint.y };
+      const pulled = stepPulledStringPoint(stroke.lastPoint, rawPoint, stroke.tool.stringLength);
+      if (!pulled.moved) {
+        scheduleDraw();
+        return;
+      }
+      nextPoint = smoothStrokePoint(stroke.lastPoint, pulled.point, stroke.tool.smoothing * 0.5);
+    } else {
+      nextPoint = smoothStrokePoint(stroke.lastPoint, rawPoint, stroke.tool.smoothing);
+    }
 
     const targetCtx =
       stroke.tool.tool === 'eraser'
@@ -1314,7 +2252,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         : stroke.strokeCanvas.getContext('2d');
 
     if (targetCtx) {
-      const nextMid = midpointStrokePoint(stroke.lastPoint, smoothed);
+      const nextMid = midpointStrokePoint(stroke.lastPoint, nextPoint);
       if (stroke.lastMid === null) {
         drawStrokeSegmentOnContext(targetCtx, stroke.lastPoint, nextMid, stroke.tool);
       } else {
@@ -1329,7 +2267,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       stroke.lastMid = nextMid;
     }
 
-    stroke.lastPoint = smoothed;
+    stroke.lastPoint = nextPoint;
     stroke.pointCount += 1;
     scheduleDraw();
   };
@@ -1375,33 +2313,171 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
       return;
     }
 
+    const fillDrag = activeFillDragRef.current;
+    if (fillDrag && fillDrag.pointerId === event.pointerId) {
+      activeFillDragRef.current = null;
+      if (!cancelled && fillDrag.dirty) {
+        prewarmAndCommit(fillDrag.layerId, fillDrag.frame, fillDrag.workingCanvas);
+      } else {
+        scheduleDraw();
+      }
+      return;
+    }
+
+    const draftShape = draftShapeRef.current;
+    if (draftShape && draftShape.pointerId === event.pointerId) {
+      draftShapeRef.current = null;
+      if (!cancelled && Math.hypot(draftShape.current.x - draftShape.start.x, draftShape.current.y - draftShape.start.y) >= 2) {
+        const layerObj = activeScene.layers.find((l) => l.id === draftShape.layerId);
+        if (layerObj?.kind === 'vector') {
+          const end = constrainShapeEndPoint(
+            draftShape.start,
+            draftShape.current,
+            shapeSettings.kind,
+            draftShape.shiftKey,
+          );
+          const cel = getCelAtFrame(layerObj, draftShape.frame);
+          const existing = cel?.vectorShapes ? [...cel.vectorShapes] : [];
+          let nodes =
+            shapeSettings.kind === 'rect'
+              ? buildVectorRectNodes(draftShape.start, end)
+              : shapeSettings.kind === 'ellipse'
+                ? buildVectorEllipseNodes(draftShape.start, end)
+                : shapeSettings.kind === 'line'
+                  ? [
+                      { x: Number(draftShape.start.x.toFixed(2)), y: Number(draftShape.start.y.toFixed(2)) },
+                      { x: Number(end.x.toFixed(2)), y: Number(end.y.toFixed(2)) },
+                    ]
+                  : buildRegularPolygonVertices(
+                      draftShape.start,
+                      end,
+                      shapeSettings.polygonSides,
+                    ).map((p) => ({ x: Number(p.x.toFixed(2)), y: Number(p.y.toFixed(2)) }));
+
+          if (nodes.length >= 2) {
+            const newId = generateId('vshape');
+            const newShape: VectorShape = {
+              id: newId,
+              kind: shapeSettings.kind,
+              subLayer: vectorSettings.subLayer,
+              nodes,
+              closed: shapeSettings.kind !== 'line',
+              strokeColor:
+                shapeSettings.kind !== 'line' && shapeSettings.style === 'fill'
+                  ? null
+                  : toolSettings.color,
+              strokeWidth: shapeSettings.strokeWidth,
+              fillColor:
+                shapeSettings.kind === 'line' || shapeSettings.style === 'stroke'
+                  ? null
+                  : shapeSettings.style === 'fill'
+                    ? toolSettings.color
+                    : shapeSettings.fillColor,
+              opacity: toolSettings.opacity,
+            };
+            onCommitVectorShapes(draftShape.layerId, draftShape.frame, [...existing, newShape]);
+            onSelectVectorShape(newId);
+          }
+        } else {
+          const working = buildActiveCelCanvas();
+          const wCtx = working?.getContext('2d');
+          if (working && wCtx) {
+            const drew = drawGeometricShapeOnContext(
+              wCtx,
+              draftShape.start,
+              draftShape.current,
+              shapeSettings,
+              toolSettings.color,
+              toolSettings.opacity,
+              draftShape.shiftKey,
+            );
+            if (drew) {
+              prewarmAndCommit(draftShape.layerId, draftShape.frame, working);
+            }
+          }
+        }
+      }
+      scheduleDraw();
+      return;
+    }
+
+    const vectorPen = liveVectorPenRef.current;
+    if (vectorPen && vectorPen.pointerId === event.pointerId) {
+      liveVectorPenRef.current = null;
+      if (!cancelled && vectorPen.points.length >= 2) {
+        const layerObj = activeScene.layers.find((l) => l.id === vectorPen.layerId);
+        const cel = layerObj ? getCelAtFrame(layerObj, vectorPen.frame) : null;
+        const existing = cel?.vectorShapes ? [...cel.vectorShapes] : [];
+        const nodes = buildSmoothVectorNodes(vectorPen.points, 6);
+        const newId = generateId('vshape');
+        const newShape: VectorShape = {
+          id: newId,
+          kind: 'path',
+          subLayer: vectorSettings.subLayer,
+          nodes,
+          closed: false,
+          strokeColor: toolSettings.color,
+          strokeWidth: vectorSettings.strokeWidth,
+          fillColor: null,
+          opacity: toolSettings.opacity,
+        };
+        onCommitVectorShapes(vectorPen.layerId, vectorPen.frame, [...existing, newShape]);
+        onSelectVectorShape(newId);
+      }
+      scheduleDraw();
+      return;
+    }
+
+    const vectorEdit = liveVectorEditRef.current;
+    if (vectorEdit && vectorEdit.pointerId === event.pointerId) {
+      liveVectorEditRef.current = null;
+      if (!cancelled && vectorEdit.dirty) {
+        onCommitVectorShapes(vectorEdit.layerId, vectorEdit.frame, vectorEdit.shapes);
+      }
+      scheduleDraw();
+      return;
+    }
+
     const stroke = activeStrokeRef.current;
     if (!stroke || stroke.pointerId !== event.pointerId) {
       return;
     }
     activeStrokeRef.current = null;
+    liveStringTargetRef.current = null;
 
     if (cancelled || stroke.cancelled) {
       scheduleDraw();
       return;
     }
 
-    // Flush the trailing half-segment from lastMid to lastPoint so stroke ends cleanly at pointer
+    // Flush the trailing half-segment with organic exit taper so strokes finish cleanly
     if (stroke.lastMid) {
       const targetCtx =
         stroke.tool.tool === 'eraser'
           ? stroke.workingCanvas.getContext('2d')
           : stroke.strokeCanvas.getContext('2d');
       if (targetCtx) {
-        drawStrokeSegmentOnContext(targetCtx, stroke.lastMid, stroke.lastPoint, stroke.tool);
+        const exitPressure =
+          stroke.tool.taperAmount > 0.05
+            ? Math.max(0.14, stroke.lastPoint.pressure * (1 - stroke.tool.taperAmount * 0.65))
+            : stroke.lastPoint.pressure;
+        drawStrokeSegmentOnContext(
+          targetCtx,
+          stroke.lastMid,
+          { ...stroke.lastPoint, pressure: exitPressure },
+          stroke.tool,
+        );
       }
     }
 
-    // Merge scratch stroke canvas into working cel canvas cleanly
+    // Merge scratch stroke canvas into working cel canvas (honoring Alpha Lock!)
     if (stroke.tool.tool !== 'eraser') {
       const workingCtx = stroke.workingCanvas.getContext('2d');
       if (workingCtx) {
         workingCtx.save();
+        if (stroke.alphaLock) {
+          workingCtx.globalCompositeOperation = 'source-atop';
+        }
         workingCtx.globalAlpha = stroke.tool.opacity;
         workingCtx.drawImage(stroke.strokeCanvas, 0, 0);
         workingCtx.restore();
@@ -1438,12 +2514,23 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
   };
 
   const zoomPercent = Math.round(viewport.zoom * 100);
+  const rotationDeg = Math.round(viewport.rotationDeg ?? 0);
+  const isDrawingTool =
+    toolSettings.tool === 'brush' ||
+    toolSettings.tool === 'pencil' ||
+    toolSettings.tool === 'eraser';
   const cursorClass =
     toolSettings.tool === 'hand'
       ? 'cursor-grab active:cursor-grabbing'
       : toolSettings.tool === 'eyedropper'
         ? 'cursor-copy'
-        : 'cursor-crosshair';
+        : isDrawingTool && !transform
+          ? 'cursor-none'
+          : 'cursor-crosshair';
+
+  const soloLayerObj = soloLayerId
+    ? activeScene.layers.find((l) => l.id === soloLayerId) ?? null
+    : null;
 
   return (
     <main
@@ -1457,6 +2544,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         data-doc-width={project.settings.width}
         data-doc-height={project.settings.height}
         data-zoom-percent={zoomPercent}
+        data-rotation-deg={rotationDeg}
+        data-flipped-x={viewport.flippedX ? 'true' : 'false'}
       >
         <canvas
           ref={canvasRef}
@@ -1467,9 +2556,41 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishPointerInteraction(e, false)}
           onPointerCancel={(e) => finishPointerInteraction(e, true)}
-          onPointerLeave={() => setCursorDocPos(null)}
+          onPointerLeave={() => {
+            cursorScreenRef.current = null;
+            setCursorDocPos(null);
+            scheduleDraw();
+          }}
           className={`block h-full w-full touch-none ${cursorClass}`}
         />
+
+        {/* Quiet stage viewport state indicators (only shown when non-default orientation or solo is active) */}
+        {(viewport.flippedX || rotationDeg !== 0 || soloLayerObj) && (
+          <div className="pointer-events-auto absolute top-7 right-3 z-10 flex items-center gap-1.5">
+            {soloLayerObj && (
+              <span
+                data-testid="stage-solo-indicator"
+                className="inline-flex items-center gap-1 rounded border border-[var(--status-warn)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10px] font-medium text-[var(--status-warn)] shadow"
+              >
+                SOLO: {soloLayerObj.name}
+              </span>
+            )}
+            {(viewport.flippedX || rotationDeg !== 0) && (
+              <button
+                type="button"
+                data-testid="stage-orientation-badge"
+                onClick={() => onChangeViewport((prev) => resetViewportOrientation(prev))}
+                title="Reset canvas rotation and horizontal mirror (Alt+R)"
+                className="inline-flex items-center gap-1 rounded border border-[var(--accent)] bg-[var(--bg-panel)] px-2 py-0.5 font-studio-mono text-[10px] text-[var(--text-primary)] shadow hover:bg-[var(--bg-elevated)]"
+              >
+                {viewport.flippedX && <span>MIRRORED</span>}
+                {viewport.flippedX && rotationDeg !== 0 && <span>·</span>}
+                {rotationDeg !== 0 && <span>{rotationDeg}°</span>}
+                <X className="h-2.5 w-2.5 text-[var(--text-muted)]" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Compact floating Transform bar only visible during active transform mode */}
         {transform && (
@@ -1523,41 +2644,76 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
         )}
       </div>
 
-      {/* Stage Viewport & Coordinate Controls Bar */}
-      <div className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 text-[11px] text-[var(--text-secondary)] select-none">
-        <div className="flex min-w-0 items-center gap-3 font-studio-mono">
+      {/* Stage Viewport, Orientation & Coordinate Controls Bar */}
+      <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-3 text-[11px] text-[var(--text-secondary)] select-none">
+        <div className="flex min-w-0 items-center gap-2.5 font-studio-mono">
           <span className="truncate">
-            {project.settings.width} × {project.settings.height} px
+            {project.settings.width}×{project.settings.height}
           </span>
           <span aria-hidden="true" className="text-[var(--border-strong)]">
             ·
           </span>
-          <span data-testid="stage-cursor-coords" className="w-28 whitespace-nowrap">
-            {cursorDocPos ? `X: ${cursorDocPos.x}, Y: ${cursorDocPos.y}` : 'X: —, Y: —'}
+          <span data-testid="stage-cursor-coords" className="w-24 whitespace-nowrap">
+            {cursorDocPos ? `X:${cursorDocPos.x} Y:${cursorDocPos.y}` : 'X:— Y:—'}
           </span>
-          <span aria-hidden="true" className="text-[var(--border-strong)]">
+          <span aria-hidden="true" className="hidden text-[var(--border-strong)] xl:inline">
             ·
           </span>
-          <span className="truncate">
-            Layer: {activeLayer?.name ?? 'None'} · Frame {project.timeline.currentFrame}/
+          <span className="hidden truncate xl:inline">
+            {activeLayer?.name ?? 'None'} · F{project.timeline.currentFrame}/
             {project.settings.totalFrames}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <label className="flex items-center gap-1 text-[11px]">
             <span className="sr-only">Canvas backdrop mode</span>
             <select
               aria-label="Canvas backdrop mode"
               value={backdropMode}
               onChange={(event) => setBackdropMode(event.target.value as StageBackdropMode)}
-              className="h-5 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-1.5 text-[11px] text-[var(--text-primary)]"
+              className="studio-select h-5 px-1.5 text-[11px]"
             >
-              <option value="document">Document BG</option>
+              <option value="document">Doc BG</option>
               <option value="light-paper">Light Paper</option>
               <option value="dark-matte">Dark Matte</option>
             </select>
           </label>
+
+          <div className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+
+          {/* Canvas Table Rotation Controls */}
+          <button
+            type="button"
+            aria-label="Rotate canvas counter-clockwise 15 degrees"
+            title="Rotate Canvas -15° (Shift+R)"
+            onClick={() => onChangeViewport((prev) => rotateViewport(prev, -15))}
+            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            data-testid="stage-rotation-readout"
+            title="Reset Canvas Rotation & Mirror (Alt+R)"
+            onClick={() => onChangeViewport((prev) => resetViewportOrientation(prev))}
+            className={`h-5 min-w-[2.4rem] rounded px-1 font-studio-mono text-[10px] transition-colors ${
+              rotationDeg !== 0
+                ? 'bg-[var(--accent-subtle)] text-[var(--text-primary)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {rotationDeg}°
+          </button>
+          <button
+            type="button"
+            aria-label="Rotate canvas clockwise 15 degrees"
+            title="Rotate Canvas +15° (R)"
+            onClick={() => onChangeViewport((prev) => rotateViewport(prev, 15))}
+            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <RotateCw className="h-3 w-3" aria-hidden="true" />
+          </button>
 
           <div className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
 
@@ -1589,7 +2745,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(funct
                 onChangeViewport((prev) => ({ ...prev, zoom: nextZoom }));
               }
             }}
-            className="h-5 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] px-1.5 font-studio-mono text-[11px] text-[var(--text-primary)]"
+            className="studio-select h-5 px-1.5 font-studio-mono text-[11px]"
           >
             {!ZOOM_PRESETS.some((z) => Math.round(z * 100) === zoomPercent) && (
               <option value="custom">{zoomPercent}%</option>

@@ -1,74 +1,108 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * MotionForge Studio — Calibrated Multi-Theme Studio Token Architecture
+ * True neutral low-chroma grays engineered for accurate 2D animation colour judgement,
+ * tactile recessed controls, and high-contrast legibility across Dark, Light, and Mid-Gray modes.
+ * Themes: system (default) -> dark | light | neutral-gray
+ */
 
 :root,
-[data-theme="light"] {
-  --bg-app: #e4e4e4;
-  --bg-chrome: #ededed;
-  --bg-panel: #f5f5f5;
-  --bg-elevated: #ffffff;
-  --bg-input: #ffffff;
-  --border-subtle: #d4d4d4;
-  --border-strong: #b4b4b4;
-  --text-primary: #1c1c1c;
-  --text-secondary: #525252;
-  --text-muted: #707070;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-subtle: rgba(37, 99, 235, 0.12);
-  --accent-text: #ffffff;
-  --playhead: #c27d12;
-  --status-ok: #1e8e3e;
-  --status-warn: #b4690e;
-  --status-err: #c62828;
-  --shadow-modal: 0 18px 42px rgba(0, 0, 0, 0.16);
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #141517;
+  --bg-chrome: #1A1B1E;
+  --bg-panel: #202226;
+  --bg-elevated: #282B30;
+  --bg-input: #16171A;
+  --bg-slider-track: #15171A;
+  --slider-fill: rgba(74, 136, 255, 0.28);
+  --slider-fill-active: rgba(74, 136, 255, 0.44);
+  --border-subtle: #2C2F35;
+  --border-strong: #3E424B;
+  --text-primary: #ECEEF2;
+  --text-secondary: #A6ABB6;
+  --text-muted: #707683;
+  --accent: #4A88FF;
+  --accent-hover: #6298FF;
+  --accent-subtle: rgba(74, 136, 255, 0.16);
+  --accent-text: #FFFFFF;
+  --playhead: #E8A234;
+  --marker-key: #E05A5A;
+  --marker-breakdown: #2FAFD8;
+  --marker-inbetween: #8A92A0;
+  --status-ok: #3EB874;
+  --status-warn: #E0A23B;
+  --status-err: #E05A5A;
+  --stage-grid: rgba(255, 255, 255, 0.08);
+  --scrollbar-thumb: #3B3F48;
+  --scrollbar-thumb-hover: #525866;
+}
+
+:root[data-theme="light"] {
   color-scheme: light;
+  --bg-app: #E6E7EA;
+  --bg-chrome: #EFEFF1;
+  --bg-panel: #F6F7F8;
+  --bg-elevated: #FFFFFF;
+  --bg-input: #ECEEF0;
+  --bg-slider-track: #E2E4E8;
+  --slider-fill: rgba(43, 102, 219, 0.20);
+  --slider-fill-active: rgba(43, 102, 219, 0.34);
+  --border-subtle: #D4D7DD;
+  --border-strong: #B6BCC6;
+  --text-primary: #17191E;
+  --text-secondary: #4D535E;
+  --text-muted: #757C8A;
+  --accent: #2B66DB;
+  --accent-hover: #2154BC;
+  --accent-subtle: rgba(43, 102, 219, 0.12);
+  --accent-text: #FFFFFF;
+  --playhead: #C97D12;
+  --marker-key: #D13D3D;
+  --marker-breakdown: #1485AC;
+  --marker-inbetween: #6E7685;
+  --status-ok: #1F8450;
+  --status-warn: #B26E10;
+  --status-err: #C43939;
+  --stage-grid: rgba(0, 0, 0, 0.08);
+  --scrollbar-thumb: #C1C5CE;
+  --scrollbar-thumb-hover: #9FA5B1;
 }
 
-[data-theme="dark"] {
-  --bg-app: #191919;
-  --bg-chrome: #212121;
-  --bg-panel: #262626;
-  --bg-elevated: #2f2f2f;
-  --bg-input: #1b1b1b;
-  --border-subtle: #373737;
-  --border-strong: #4a4a4a;
-  --text-primary: #e0e0e0;
-  --text-secondary: #a1a1a1;
-  --text-muted: #787878;
-  --accent: #3b78ff;
-  --accent-hover: #528bff;
-  --accent-subtle: rgba(59, 120, 255, 0.18);
-  --accent-text: #ffffff;
-  --playhead: #e5a93b;
-  --status-ok: #4caf50;
-  --status-warn: #e5a93b;
-  --status-err: #e05252;
-  --shadow-modal: 0 22px 48px rgba(0, 0, 0, 0.48);
+:root[data-theme="neutral-gray"] {
   color-scheme: dark;
+  --bg-app: #333539;
+  --bg-chrome: #3D4045;
+  --bg-panel: #45484E;
+  --bg-elevated: #50545B;
+  --bg-input: #36383D;
+  --bg-slider-track: #34363B;
+  --slider-fill: rgba(94, 150, 255, 0.32);
+  --slider-fill-active: rgba(94, 150, 255, 0.48);
+  --border-subtle: #555961;
+  --border-strong: #6A6F79;
+  --text-primary: #F2F4F7;
+  --text-secondary: #CDD1D8;
+  --text-muted: #9FA5B0;
+  --accent: #5E96FF;
+  --accent-hover: #77A7FF;
+  --accent-subtle: rgba(94, 150, 255, 0.20);
+  --accent-text: #FFFFFF;
+  --playhead: #F0B44C;
+  --marker-key: #EC6B6B;
+  --marker-breakdown: #48C0E6;
+  --marker-inbetween: #B0B6C2;
+  --status-ok: #58CA8A;
+  --status-warn: #F0B64D;
+  --status-err: #EC6B6B;
+  --stage-grid: rgba(255, 255, 255, 0.11);
+  --scrollbar-thumb: #646974;
+  --scrollbar-thumb-hover: #7D8390;
 }
 
-[data-theme="neutral-gray"] {
-  --bg-app: #363636;
-  --bg-chrome: #404040;
-  --bg-panel: #474747;
-  --bg-elevated: #535353;
-  --bg-input: #323232;
-  --border-subtle: #5f5f5f;
-  --border-strong: #737373;
-  --text-primary: #f0f0f0;
-  --text-secondary: #c7c7c7;
-  --text-muted: #a3a3a3;
-  --accent: #4b86ff;
-  --accent-hover: #6699ff;
-  --accent-subtle: rgba(75, 134, 255, 0.22);
-  --accent-text: #ffffff;
-  --playhead: #f0b446;
-  --status-ok: #66c46a;
-  --status-warn: #f0b446;
-  --status-err: #f26b6b;
-  --shadow-modal: 0 20px 44px rgba(0, 0, 0, 0.4);
-  color-scheme: dark;
+* {
+  box-sizing: border-box;
 }
 
 html,
@@ -81,25 +115,44 @@ body,
   overflow: hidden;
   background-color: var(--bg-app);
   color: var(--text-primary);
-  font-family: 'Segoe UI Variable', 'Segoe UI', 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
-  font-size: 13px;
-  line-height: 1.45;
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 12.5px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .font-studio-mono {
-  font-family: 'Cascadia Mono', 'IBM Plex Mono', 'Consolas', ui-monospace, SFMono-Regular, monospace;
+  font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+/* Tactile studio select appearance (crisp desktop chrome, zero generic browser look) */
+.studio-select {
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 9px) 50%, calc(100% - 5px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  padding-right: 20px;
 }
 
-/* Custom neutral scrollbars suited for desktop studio panels */
+/* Accessible high-contrast keyboard focus rings */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="slider"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* Precision compact desktop scrollbars */
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -107,30 +160,10 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: var(--border-strong);
-  border-radius: 4px;
-  border: 2px solid transparent;
-  background-clip: content-box;
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: var(--text-muted);
-}
-
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-[role="separator"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
+  background: var(--scrollbar-thumb-hover);
 }

@@ -20,6 +20,9 @@ export const MAX_DESCRIPTION_LEN = 2000;
 export const MAX_PROJECT_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_CEL_IMAGE_DATA_BYTES = 12 * 1024 * 1024;
 export const MAX_THUMBNAIL_DATA_BYTES = 512 * 1024;
+export const MAX_KEYFRAMES_PER_TRACK = 5000;
+export const MAX_VECTOR_SHAPES_PER_CEL = 2000;
+export const MAX_VECTOR_NODES_PER_SHAPE = 2000;
 
 export interface ProjectPreset {
   id: string;
@@ -278,6 +281,13 @@ export function validateProjectDocument(raw: unknown): ValidationResult {
         if (!Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1) {
           errors.push(`Layer "${layer.name}" opacity must be between 0 and 1.`);
         }
+        if (
+          layer.colorTag !== undefined &&
+          layer.colorTag !== null &&
+          (typeof layer.colorTag !== 'string' || !isValidHexColor(layer.colorTag))
+        ) {
+          errors.push(`Layer "${layer.name}" color tag must be a valid #RRGGBB hex string.`);
+        }
         if (!Array.isArray(layer.cels)) {
           errors.push(`Layer "${layer.name}" has an invalid cel list.`);
         } else {
@@ -311,6 +321,128 @@ export function validateProjectDocument(raw: unknown): ValidationResult {
               !isValidPngDataUrl(cel.imageDataUrl, MAX_CEL_IMAGE_DATA_BYTES)
             ) {
               errors.push(`Cel "${cel.id}" contains invalid or unsupported embedded image data.`);
+            }
+            if (
+              cel.marker !== undefined &&
+              cel.marker !== 'none' &&
+              cel.marker !== 'key' &&
+              cel.marker !== 'breakdown' &&
+              cel.marker !== 'inbetween'
+            ) {
+              errors.push(`Cel "${cel.id}" has an unrecognized animation marker.`);
+            }
+            if (cel.vectorShapes !== undefined) {
+              if (!Array.isArray(cel.vectorShapes) || cel.vectorShapes.length > MAX_VECTOR_SHAPES_PER_CEL) {
+                errors.push(`Cel "${cel.id}" contains an invalid or oversized vector shape list.`);
+              } else {
+                const shapeIds = new Set<string>();
+                for (const shape of cel.vectorShapes) {
+                  if (!shape || typeof shape !== 'object' || typeof shape.id !== 'string' || !isSafeId(shape.id)) {
+                    errors.push(`Cel "${cel.id}" contains a vector shape with an invalid ID.`);
+                    continue;
+                  }
+                  if (shapeIds.has(shape.id)) {
+                    errors.push(`Duplicate vector shape ID "${shape.id}" in cel "${cel.id}".`);
+                  }
+                  shapeIds.add(shape.id);
+                  if (!Array.isArray(shape.nodes) || shape.nodes.length > MAX_VECTOR_NODES_PER_SHAPE) {
+                    errors.push(`Vector shape "${shape.id}" has invalid node count.`);
+                  } else {
+                    for (const node of shape.nodes) {
+                      if (!node || !Number.isFinite(node.x) || !Number.isFinite(node.y)) {
+                        errors.push(`Vector shape "${shape.id}" contains non-finite node coordinates.`);
+                        break;
+                      }
+                      if (node.inHandle && (!Number.isFinite(node.inHandle.x) || !Number.isFinite(node.inHandle.y))) {
+                        errors.push(`Vector shape "${shape.id}" contains invalid handle coordinates.`);
+                        break;
+                      }
+                      if (node.outHandle && (!Number.isFinite(node.outHandle.x) || !Number.isFinite(node.outHandle.y))) {
+                        errors.push(`Vector shape "${shape.id}" contains invalid handle coordinates.`);
+                        break;
+                      }
+                    }
+                  }
+                  if (
+                    shape.kind !== 'path' &&
+                    shape.kind !== 'rect' &&
+                    shape.kind !== 'ellipse' &&
+                    shape.kind !== 'polygon' &&
+                    shape.kind !== 'line'
+                  ) {
+                    errors.push(`Vector shape "${shape.id}" has an unsupported kind.`);
+                  }
+                  if (shape.subLayer !== 'line-art' && shape.subLayer !== 'color-art') {
+                    errors.push(`Vector shape "${shape.id}" has an invalid vector sub-layer.`);
+                  }
+                  if (shape.strokeColor !== null && (typeof shape.strokeColor !== 'string' || !isValidHexColor(shape.strokeColor))) {
+                    errors.push(`Vector shape "${shape.id}" has an invalid stroke color.`);
+                  }
+                  if (shape.fillColor !== null && (typeof shape.fillColor !== 'string' || !isValidHexColor(shape.fillColor))) {
+                    errors.push(`Vector shape "${shape.id}" has an invalid fill color.`);
+                  }
+                  if (!Number.isFinite(shape.strokeWidth) || shape.strokeWidth < 0 || shape.strokeWidth > 500) {
+                    errors.push(`Vector shape "${shape.id}" stroke width is out of range.`);
+                  }
+                  if (!Number.isFinite(shape.opacity) || shape.opacity < 0 || shape.opacity > 1) {
+                    errors.push(`Vector shape "${shape.id}" opacity must be between 0 and 1.`);
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (Array.isArray(layer.keyframeTracks)) {
+          const validProps = new Set(['positionX', 'positionY', 'scaleX', 'scaleY', 'rotation', 'opacity']);
+          for (const track of layer.keyframeTracks) {
+            if (!track || typeof track.property !== 'string' || !validProps.has(track.property)) {
+              errors.push(`Layer "${layer.name}" contains an unsupported keyframe property.`);
+              continue;
+            }
+            if (!Array.isArray(track.keyframes) || track.keyframes.length > MAX_KEYFRAMES_PER_TRACK) {
+              errors.push(`Track "${track.property}" in layer "${layer.name}" has invalid keyframes.`);
+              continue;
+            }
+            for (const kf of track.keyframes) {
+              if (!kf || typeof kf.id !== 'string' || !isSafeId(kf.id)) {
+                errors.push(`Track "${track.property}" contains a keyframe with an invalid ID.`);
+              }
+              if (!Number.isInteger(kf.frameIndex) || kf.frameIndex < MIN_TOTAL_FRAMES || kf.frameIndex > MAX_TOTAL_FRAMES) {
+                errors.push(`Keyframe "${kf?.id ?? 'unknown'}" has an out-of-bounds frame index.`);
+              }
+              if (!Number.isFinite(kf.value) || kf.value < -10000 || kf.value > 10000) {
+                errors.push(`Keyframe "${kf?.id ?? 'unknown'}" value is out of range.`);
+              }
+              const rawEasing = typeof kf.easing === 'string' ? kf.easing.trim() : '';
+              const cbMatch = /^cubic-bezier\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/.exec(
+                rawEasing,
+              );
+              const isPreset = ['linear', 'hold', 'ease-in', 'ease-out', 'ease-in-out'].includes(rawEasing);
+              const isValidCb =
+                cbMatch !== null &&
+                (() => {
+                  const x1 = Number(cbMatch[1]);
+                  const y1 = Number(cbMatch[2]);
+                  const x2 = Number(cbMatch[3]);
+                  const y2 = Number(cbMatch[4]);
+                  return (
+                    Number.isFinite(x1) &&
+                    Number.isFinite(y1) &&
+                    Number.isFinite(x2) &&
+                    Number.isFinite(y2) &&
+                    x1 >= 0 &&
+                    x1 <= 1 &&
+                    x2 >= 0 &&
+                    x2 <= 1 &&
+                    y1 >= -2 &&
+                    y1 <= 3 &&
+                    y2 >= -2 &&
+                    y2 <= 3
+                  );
+                })();
+              if (!isPreset && !isValidCb) {
+                errors.push(`Keyframe "${kf?.id ?? 'unknown'}" contains an invalid easing curve.`);
+              }
             }
           }
         }

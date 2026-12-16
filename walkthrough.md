@@ -1,46 +1,78 @@
 # Security Summary
 
-During the Batch 2 (Phases 4–8) and Batch 3 (Windows CI Lockfile Fix + Phases 9–13) implementations and full-codebase security reviews of **MotionForge Studio**, we audited all client-side project parsing, browser persistence, file-picker ingestion, canvas pixel manipulation, persisted colour palettes, persisted custom brush presets, playback timing, Windows CI build configuration, and Rust desktop file persistence (`src-tauri/src/`). All identified security weaknesses and reliability defects were resolved and covered by automated unit and end-to-end tests.
+**Reviewed Files**: 22  
+**Issues Resolved**: 4
 
-### Safeguards Implemented & Bugs Resolved
+During the Batch 4 (Phases 14–18) implementation and full-codebase security review of **MotionForge Studio**, we audited the smart flood-fill & geometric shape engine, layer keyframe & cubic-bezier easing pipeline, resolution-independent vector engine, SVG import parser / SVG export serializer, TypeScript & Rust `.mfproj` schema validators, and Windows CI workflow configuration. All identified weaknesses and edge-case bugs were fixed and verified with automated tests.
 
-1. **Validated Persistence for Custom Colour Palettes and Brush Presets (`src/utils/colorSystem.ts`, `src/utils/drawingEngine.ts`):**
-   - **Risk found:** Phases 12 and 13 persist user-created palettes (`motionforge_color_studio_v1`) and custom brush presets (`motionforge_custom_brush_presets_v1`) in local storage. Reading unvalidated JSON directly could allow tampered storage entries with oversized arrays, invalid hex strings, unsafe identifiers, or out-of-range numeric brush parameters to crash rendering or exhaust memory.
-   - **Fix applied:** Added strict schema validation, safe identifier matching (`/^[a-zA-Z0-9_-]{3,64}$/`), payload byte limits, maximum preset/palette/color count caps, hex color normalization, numeric bounds clamping, and clean default fallbacks whenever stored data is malformed.
+### Issues Resolved
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Vector & Easing Schema Validation | `src/utils/projectValidation.ts` / `src-tauri/src/project/validation.rs` | 151 / 23 | Easing strings like `cubic-bezier(...)` only checked format or length, and imported/saved `vectorShapes` could contain invalid `kind`/`subLayer` values or malformed colors. | Medium | Fixed | Enforced `cubic-bezier(x1,y1,x2,y2)` coordinate bounds (`x1,x2 ∈ [0,1]`, `y1,y2 ∈ [-2,3]`), finite coordinates, and strict vector `kind`, `subLayer`, hex color, stroke width, and opacity bounds in both TypeScript and Rust. |
+| Untrusted SVG File Ingestion | `src/utils/vectorEngine.ts` / `src/App.tsx` | 290 / 795 | Importing external `.svg` files requires parsing arbitrary XML markup, which can carry scripts, event attributes, DTD entity declarations, `<foreignObject>`, or oversized payloads. | High | Fixed | Enforced a 2 MB byte cap, rejected `<!DOCTYPE` / `<!ENTITY` declarations, parsed via sandboxed `DOMParser` (`image/svg+xml`), allowed only safe geometry tags (`path`, `rect`, `circle`, `ellipse`, `line`, `polygon`, `polyline`, `g`), and stripped all script/event/external-reference elements. |
+| Tool-Specific Layer Routing | `src/utils/layerOps.ts` | 17 | Geometric Shape (`shape`) was initially gated out of vector layers, preventing clean shape primitives directly inside vector animation layers. | Low | Fixed | Allowed Geometric Shape creation on both raster and vector layers (`canDrawOnLayer`), committing true editable `VectorShape` primitives on vector layers and antialiased primitives on raster layers. |
+| Flood-Fill Parameter & Preview Cancellation | `src/components/CanvasStage.tsx` | 612 / 1464 | Drag-to-fill option packing needed consistent parameter alignment and `Escape` needed to cancel in-progress shape or vector pen previews cleanly; vector onion-skin frames also skipped ghost rendering. | Low | Fixed | Aligned `floodFillRgbaBuffer` options across click and drag handlers, wired `Escape` to cancel active shape/pen previews, and extended onion-skin rendering to support vector cels and layer keyframe transforms. |
 
-2. **Onion-Skin Tint Validation & Playback Frame-Delta Clamping (`src/utils/onionSkin.ts`, `src/utils/playback.ts`):**
-   - **Risk found:** Passing malformed tint strings to the offscreen onion-skin canvas could silently corrupt compositing, and resuming `requestAnimationFrame` after a long tab suspension without clamping the frame delta could trigger runaway frame skipping or UI freezes.
-   - **Fix applied:** Enforced strict 6-digit hex validation with safe fallback tints in `clampOnionSkinSettings` and capped playback tick deltas at `MAX_PLAYBACK_DELTA_MS = 250` ms in `advancePlaybackClock`.
-
-3. **Windows CI Cross-Platform Lockfile Integrity Guard (`package-lock.json`, `.github/workflows/windows-build.yml`):**
-   - **Risk found:** Generating `package-lock.json` on Linux with an existing Linux `node_modules/` omitted optional Windows x64 native binaries (`@typescript/typescript-win32-x64`, `@rolldown/binding-win32-x64-msvc`, `@tailwindcss/oxide-win32-x64-msvc`, `lightningcss-win32-x64-msvc`), causing `tsc --noEmit` to fail on GitHub Actions `windows-latest`.
-   - **Fix applied:** Regenerated `package-lock.json` cleanly in an isolated directory so all 5 Windows x64 optional packages are pinned with integrity hashes, and added a pre-install PowerShell gate in `.github/workflows/windows-build.yml` that verifies all 5 Windows native packages are present before running `npm ci`.
-
-4. **Strict PNG-Only Validation for Embedded Cel Artwork & Thumbnails (TypeScript & Rust):**
-   - **Risk found:** Embedded image data URLs in `.mfproj` files could carry `data:image/svg+xml`, `data:text/html`, or `javascript:` payloads if accepted without strict filtering.
-   - **Fix applied:** Enforced `isValidPngDataUrl` (`src/utils/projectValidation.ts`) and `is_valid_png_data_url` (`src-tauri/src/project/validation.rs`) accepting exclusively `data:image/png;base64,[A-Za-z0-9+/=]+` within hard size caps (12 MB per cel, 512 KB per thumbnail).
-
-5. **Prototype-Chain Isolation, Pre-Read File Gating, and Atomic Rust Writes:**
-   - Replaced plain object dictionaries in `src/services/browserStorage.ts` with null-prototype maps (`Object.create(null)`), `hasOwn` checks, and `isSafeId` guards.
-   - Added pre-read `.mfproj` extension and 50 MB size checks in `src/App.tsx` before calling `file.text()`.
-   - Switched Rust preference saves (`src-tauri/src/preferences.rs`) to unique-temp-file atomic writes via `crate::project::storage::atomic_write_bytes`.
-   - Fixed continuous-drawing autosave timer resets, text-input shortcut isolation (including `Space`, `M`, `L`, `I`, `X`, `D`, `O`, `Delete`), and cleaned up all unused source files (`Unused source files: NONE`).
+### Safeguards Verified
+| Area | File | How It's Protected |
+|---|---|---|
+| Validated Storage & Presets | `src/utils/colorSystem.ts`, `src/utils/drawingEngine.ts` | Strict JSON schema validation, `/^[a-zA-Z0-9_-]{3,64}$/` ID filtering, payload size limits, color normalization, and safe default fallbacks. |
+| Onion-Skin & Playback Safety | `src/utils/onionSkin.ts`, `src/utils/playback.ts` | Strict 6-digit hex tint validation and 250 ms frame-delta clamping prevent runaway loops after tab suspension. |
+| Windows CI Lockfile Integrity | `package-lock.json`, `.github/scripts/verify-win-deps.mjs` | All 5 Windows x64 optional native binaries are pinned with integrity hashes and verified pre-install in `.github/workflows/windows-build.yml`. |
+| PNG-Only Cel & Thumbnail Data | `src/utils/projectValidation.ts`, `src-tauri/src/project/validation.rs` | Accepts exclusively `data:image/png;base64,[A-Za-z0-9+/=]+` within size caps (12 MB per cel, 512 KB per thumbnail). |
+| Prototype Isolation & Atomic Writes | `src/services/browserStorage.ts`, `src-tauri/src/project/storage.rs` | Null-prototype dictionaries block `__proto__` / `constructor` keys; Rust writes to unique temp files, fsyncs, and atomically renames. |
+| Safe DOM & Export Rendering | `src/`, `src/utils/vectorEngine.ts` | Zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `new Function`; SVG export escapes all attribute values cleanly. |
 
 ---
 
 ## PoC Verification
 
-Each security safeguard was verified directly against adversarial inputs using automated Node test suites (`npm test`, 47/47 passing) and static/dependency audits:
+### Untrusted SVG Payload Rejection & Sanitization
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Malicious / Script-Bearing SVG Import |
+| Impact | High |
+| Affected File | `src/utils/vectorEngine.ts:290` |
+| Test Scenario | Imported `<svg><script>alert(1)</script><rect x="0" y="0" width="10" height="10" onclick="alert(2)"/></svg>` and `<!DOCTYPE svg [<!ENTITY xxe ...>]><svg/>` |
 
-- **Tampered Local Storage Payloads (Palettes & Custom Brush Presets):**
-  - *Test:* Passed invalid JSON, oversized/malicious hex colors, out-of-range brush sizes (`-50`, `9999`), invalid pressure curves, and unsafe IDs into `loadColorStudioState` (`src/utils/colorSystem.test.ts`) and `loadCustomBrushPresets` (`src/utils/drawingEngine.test.ts`).
-  - *Observed Result:* Invalid entries were rejected or safely clamped to valid ranges; corrupt storage payloads cleanly fell back to defaults without throwing.
-- **Invalid Onion-Skin Tints & Extreme Playback Delta Spikes:**
-  - *Test:* Passed malformed tint strings (`"javascript:alert(1)"`, `"red"`) into `clampOnionSkinSettings` (`src/utils/onionSkin.test.ts`) and a 60-second stalled frame delta (`60000 ms`) into `advancePlaybackClock` (`src/utils/playback.test.ts`).
-  - *Observed Result:* Invalid tints were replaced with safe default hex colors; the 60-second delta was clamped to `250 ms`, advancing strictly within safe frame bounds without freezing.
-- **Unsafe SVG/HTML Data URL Rejection & Prototype-Pollution Key Blocking:**
-  - *Test:* Passed `data:image/svg+xml;base64,...`, `data:text/html,...`, `__proto__`, `constructor`, and `toString` into `validateProjectDocument`, `updateCelImage`, `recordRecentProject`, `openProjectByPath`, and `restoreRecovery` (`src/utils/projectValidation.test.ts`, `src/utils/frameOps.test.ts`, `src/services/browserStorage.test.ts`).
-  - *Observed Result:* All unsafe data URLs and reserved prototype keys were cleanly blocked.
-- **Windows Lockfile Binary Presence, Dependency Audit & Static Scan:**
-  - *Test:* Verified all 5 `win32-x64` packages in `package-lock.json`, ran `npm ci --dry-run --no-audit --no-fund`, `npm audit --audit-level=moderate`, and static grep across `src/` and `src-tauri/src/`.
-  - *Observed Result:* All 5 Windows native packages present; `found 0 vulnerabilities`; zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `new Function`, `window.open`, external network `fetch`, or `unsafe` Rust blocks (`#![forbid(unsafe_code)]`).
+#### How It Was Fixed
+`importSafeSvgToShapes` verifies size (`<= 2 MB`), rejects DTD/entity declarations before parsing, parses XML in an isolated `DOMParser` context, rejects/ignores disallowed elements (`<script>`, `<foreignObject>`, `<iframe>`, `<use>`), and extracts strictly numeric geometric coordinates and normalized `#RRGGBB` colors without ever attaching imported DOM nodes to the live document.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | SVG text arrives via file input (`src/App.tsx`) or directly into `importSafeSvgToShapes` (`src/utils/vectorEngine.ts`). | Input enters SVG import gate |
+| 2 | Byte size (`<= 2 MB`), DTD/entity regex, and active tag blocklist (`<script>`, `<foreignObject>`, `on*=`, `javascript:`) execute before geometry extraction (`src/utils/vectorEngine.ts:298-330`). | Unsafe payload rejected cleanly |
+| 3 | Final result | **Handled Safely** — Error surfaced via `ErrorDialog`; zero script execution |
+
+#### Conclusion
+**Fix Verified** — Both automated unit tests (`src/utils/vectorEngine.test.ts`) and live browser import verification confirm unsafe SVGs are blocked cleanly without executing scripts or modifying canvas state.
+
+### Out-of-Bounds Cubic-Bezier & Vector Shape Validation
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Malformed Project Schema Values |
+| Impact | Medium |
+| Affected File | `src/utils/projectValidation.ts:151` & `src-tauri/src/project/validation.rs:23` |
+| Test Scenario | Submitted `cubic-bezier(1.5, 0.1, 0.25, 1.0)`, `easing: "javascript:alert(1)"`, and vector shapes with invalid `strokeColor` into TypeScript and Rust validators |
+
+#### How It Was Fixed
+Both validators parse `cubic-bezier(...)` parameters as finite numbers with `x1, x2 ∈ [0, 1]` and `y1, y2 ∈ [-2, 3]` and validate `vectorShapes` enum variants, finite node/handle coordinates, hex colors, and bounds before saving or loading `.mfproj` documents.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Project document is passed to `validateProjectDocument` / `validate_project`. | Validation begins |
+| 2 | `isValidEasing` / `is_valid_easing` and vector shape checks inspect all keyframe tracks and cel vector arrays. | Out-of-range `x1 = 1.5` and malformed color rejected |
+| 3 | Final result | **Handled Safely** — Document rejected with structured validation error |
+
+#### Conclusion
+**Fix Verified** — Both TypeScript (`src/utils/projectValidation.test.ts`) and Rust (`src-tauri/src/project/validation.rs`) unit tests reject malformed easing curves and vector shapes consistently.
+
+### Automated Suite, Lockfile & Dependency Audit Summary
+- **`npm test`:** 65/65 unit tests passed across 12 test suites (`fillAndShapeEngine.test.ts`, `keyframeEngine.test.ts`, `vectorEngine.test.ts`, `projectValidation.test.ts`, `drawingEngine.test.ts`, `frameOps.test.ts`, `layerOps.test.ts`, `selectionOps.test.ts`, `colorSystem.test.ts`, `onionSkin.test.ts`, `playback.test.ts`, `browserStorage.test.ts`).
+- **`npm run typecheck` & `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`:** 0 errors.
+- **`npm audit --audit-level=high`:** `found 0 vulnerabilities`.
+- **`node .github/scripts/verify-win-deps.mjs --mode=lockfile`:** All 5 Windows x64 native packages verified present.
